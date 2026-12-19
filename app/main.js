@@ -92,6 +92,14 @@ import {
   captureScannerFrame,
   renderLiveDocScanner,
 } from './scanner.js'
+import {
+  initSpatialScene,
+  syncSpatialTheme,
+  pulseSpatialTransition,
+  mountVoiceOrb3D,
+  unmountVoiceOrb3D,
+  initSpatialTilt,
+} from './spatial3d.js'
 var select = (t) => document.querySelector(t),
   root = select('#root'),
   dialog = select('dialog'),
@@ -420,8 +428,9 @@ function fail(t) {
     : toast(e)
 }
 function modal(t, e, sheetKey = '') {
+  const wasOpen = dialog.open
   activeSheet = sheetKey
-  dialog.open || (previousFocus = document.activeElement)
+  wasOpen || (previousFocus = document.activeElement)
   panel.innerHTML =
     '<header><h2 id="dialogTitle">' +
     escapeHtml(t) +
@@ -430,8 +439,14 @@ function modal(t, e, sheetKey = '') {
     '</header><div class="inside">' +
     e +
     '<div id="error" class="warning" role="alert" hidden></div></div>'
-  dialog.open || dialog.showModal()
+  wasOpen || dialog.showModal()
   dialog.scrollTop = 0
+  pulseSpatialTransition(wasOpen ? 0.5 : 0.95)
+  if (sheetKey === 'voice') {
+    mountVoiceOrb3D(select('.arcReactor'), () => voiceState.status, () => getThemeState().accent)
+  } else {
+    unmountVoiceOrb3D()
+  }
 }
 function stopMediaRec() {
   clearInterval(recTimer)
@@ -453,7 +468,10 @@ function stopContractRead() {
   stopSpeaking()
 }
 function closeModal() {
-  if (activeSheet === 'voice') stopVoiceAll()
+  if (activeSheet === 'voice') {
+    stopVoiceAll()
+    unmountVoiceOrb3D()
+  }
   if (activeSheet === 'contracts') stopContractRead()
   if (activeSheet === 'evidence') stopMediaRec()
   if (activeSheet === 'docScanner') stopCameraScanner()
@@ -2851,22 +2869,26 @@ async function action(intent, value) {
       loadDemo()
       break
     case 'open':
+      pulseSpatialTransition(0.6)
       openThread(value)
       break
     case 'back':
       mobileOpen = false
       quote = null
+      pulseSpatialTransition(0.5)
       render()
       break
     case 'tab':
       tab = value
       query = ''
       filterName = 'All'
+      pulseSpatialTransition(0.8)
       render()
       select('.sidebody').scrollTop = 0
       break
     case 'profile':
       tab = 'Profile'
+      pulseSpatialTransition(0.8)
       render()
       select('.sidebody').scrollTop = 0
       break
@@ -3997,11 +4019,15 @@ setVoiceListener(() => {
         '</header><div class="inside">' +
         renderVoiceHud(config) +
         '<div id="error" class="warning" role="alert" hidden></div></div>'
+      mountVoiceOrb3D(select('.arcReactor'), () => voiceState.status, () => getThemeState().accent)
     }
   }
 })
 dialog.addEventListener('close', () => {
-  if (activeSheet === 'voice') stopVoiceAll()
+  if (activeSheet === 'voice') {
+    stopVoiceAll()
+    unmountVoiceOrb3D()
+  }
   if (activeSheet === 'contracts') stopContractRead()
   if (activeSheet === 'evidence') stopMediaRec()
   if (activeSheet === 'docScanner') stopCameraScanner()
@@ -4223,9 +4249,15 @@ document.addEventListener('visibilitychange', () => {
 matchMedia('(max-width:760px)').addEventListener('change', () => {
   flat && (render(), markOpen())
 })
-initThemeListeners(() => {
+initThemeListeners((st) => {
+  syncSpatialTheme(st.mode, st.accent)
   if (activeSheet === 'theme' && dialog.open) modal('Theme & Colour Studio', renderThemeStudio(), 'theme')
 })
+window.addEventListener('fl:theme', (ev) => {
+  if (ev.detail) syncSpatialTheme(ev.detail.mode, ev.detail.accent)
+})
+initSpatialScene(getThemeState)
+initSpatialTilt()
 async function boot() {
   if (STANDALONE || (!server && native)) {
     loadDemo()

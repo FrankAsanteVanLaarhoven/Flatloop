@@ -199,7 +199,11 @@ export function applyTheme({ mode, accent, fontSize, boldText } = getThemeState(
   const metaTheme = document.querySelector('meta[name="theme-color"]')
   if (metaTheme) metaTheme.content = activeScheme === 'dark' ? '#0b0f1a' : '#f6f7fb'
 
-  return { mode: m, accent: hex, fontSize: fSize, boldText: isBold, resolved: activeScheme }
+  const out = { mode: m, accent: hex, fontSize: fSize, boldText: isBold, resolved: activeScheme }
+  try {
+    window.dispatchEvent(new CustomEvent('fl:theme', { detail: out }))
+  } catch {}
+  return out
 }
 
 export function toggleLightDark() {
