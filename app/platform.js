@@ -5,7 +5,7 @@ import { Share } from '@capacitor/share'
 import { Browser } from '@capacitor/browser'
 import { Filesystem, Directory } from '@capacitor/filesystem'
 import { strToU8, zipSync } from 'fflate'
-import { check, dueList, status, fmt, verify, hash } from '../shared/core.mjs'
+import { check, dueList, hubDueList, status, fmt, verify, hash } from '../shared/core.mjs'
 var native = Capacitor.isNativePlatform(),
   escapeHtml = (t) =>
     String(t ?? '').replace(
@@ -44,10 +44,67 @@ function hardwareBack(t) {
 }
 function onNotice(t) {
   native &&
-    LocalNotifications.addListener('localNotificationActionPerformed', (e) => t(e.notification.extra))
+    LocalNotifications.addListener('localNotificationActionPerformed', (e) =>
+      t(e.notification?.extra, e.actionId || 'tap'),
+    )
+}
+function onDeepLink(cb) {
+  if (typeof window === 'undefined') return
+  const emit = (url) => {
+    if (url && typeof url === 'string') cb(url)
+  }
+  if (native) {
+    App.addListener('appUrlOpen', (ev) => emit(ev?.url))
+    const p = nativePlugin()
+    if (p?.addListener) {
+      try {
+        p.addListener('deepLink', (ev) => emit(ev?.url))
+      } catch {}
+    }
+    if (p?.consumePendingRoute) {
+      p.consumePendingRoute()
+        .then((res) => res?.url && emit(res.url))
+        .catch(() => {})
+    }
+  }
+  if (location.search.includes('voice=1') || location.hash === '#voice') emit('flatloop://voice?autolisten=1')
+  else if (location.hash === '#maps') emit('flatloop://maps')
+}
+async function fireInstantAlert(title, body, extra = {}) {
+  if (native) {
+    try {
+      const perm = await LocalNotifications.requestPermissions()
+      if (perm.display === 'granted') {
+        await LocalNotifications.schedule({
+          notifications: [
+            {
+              id: 900 + Math.floor(Math.random() * 8000),
+              title: title || 'Flatloop',
+              body: body || 'Scheduled task reminder — tap to review or mark completed.',
+              schedule: { at: new Date(Date.now() + 1200) },
+              actionTypeId: 'FLATLOOP_TASK',
+              extra,
+            },
+          ],
+        })
+        return true
+      }
+    } catch {}
+  }
+  if (typeof Notification !== 'undefined') {
+    try {
+      let p = Notification.permission
+      if (p === 'default') p = await Notification.requestPermission()
+      if (p === 'granted') {
+        new Notification(title || 'Flatloop', { body: body || 'Task due now — open Flatloop to mark complete.' })
+        return true
+      }
+    } catch {}
+  }
+  return false
 }
 var queued = Promise.resolve()
-function schedule(data, actorId, enabled, ask = false) {
+function schedule(data, actorId, enabled, ask = false, detailed = false) {
   queued = queued
     .catch(() => {})
     .then(async () => {
@@ -67,21 +124,43 @@ function schedule(data, actorId, enabled, ask = false) {
         ? await LocalNotifications.requestPermissions()
         : await LocalNotifications.checkPermissions()
       check(s.display === 'granted', 'Allow notifications in device settings.')
-      let n = dueList(data, actorId)
+      const combined = [
+        ...dueList(data, actorId).map((i) => ({
+          due: i.due,
+          title: i.title || 'Follow-up',
+          thread: i.id,
+          hubKind: 'thread',
+          itemId: i.id,
+        })),
+        ...hubDueList(data, actorId).map((i) => ({
+          due: i.due,
+          title: i.title || 'Housing task',
+          thread: '',
+          hubKind: i.kind || 'todo',
+          itemId: i.id || '',
+        })),
+      ]
         .filter((i) => i.due > Date.now() + 1000)
+        .sort((a, b) => a.due - b.due)
         .slice(0, 48)
-        .map((i, f) => ({
-          id: 100 + f,
-          title: 'Flatloop',
-          body: 'A follow-up is due. Open the app to review.',
-          schedule: {
-            at: new Date(i.due),
-          },
-          extra: {
-            home: data.id,
-            thread: i.id,
-          },
-        }))
+      let n = combined.map((i, f) => ({
+        id: 100 + f,
+        title: detailed ? 'Flatloop • ' + i.title : 'Flatloop',
+        body: detailed
+          ? 'Scheduled reminder due — tap Mark Completed or open Flatloop.'
+          : 'A follow-up is due. Open the app to review.',
+        actionTypeId: 'FLATLOOP_TASK',
+        schedule: {
+          at: new Date(i.due),
+        },
+        extra: {
+          home: data.id,
+          thread: i.thread,
+          hubKind: i.hubKind,
+          itemId: i.itemId,
+          title: i.title,
+        },
+      }))
       n.length &&
         (await LocalNotifications.schedule({
           notifications: n,
@@ -262,6 +341,8 @@ export {
   shareText,
   hardwareBack,
   onNotice,
+  onDeepLink,
+  fireInstantAlert,
   schedule,
   photoData,
   describe,

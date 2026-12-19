@@ -793,3 +793,71 @@ test('37. Wi-Fi WebRTC call signaling, guest /call/:token walkthrough page, and 
   ).json()
   assert.equal(ended.ok, true)
 })
+
+test('38. Live location beacons, shareable /meet/:token meetup finder, and multi-email notification dispatch work end-to-end', async (t) => {
+  const { app, db } = service(':memory:', { LOCAL_OTP: '1' })
+  const srv = app.listen(0, '127.0.0.1')
+  await new Promise((r) => srv.once('listening', r))
+  t.after(() => {
+    srv.close()
+    db.close()
+  })
+  const base = 'http://127.0.0.1:' + srv.address().port
+  const tok = db.identify('email', 'student@example.org', 'Alex', null).token
+  const auth = { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }
+
+  // 1. Live GPS beacon update & snapshot
+  const beacon = await (
+    await fetch(base + '/api/locations/beacon', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ lat: 54.9698, lng: -1.6177, durationMinutes: 30, note: 'Heading to Central Station' }),
+    })
+  ).json()
+  assert.equal(beacon.lat, 54.9698)
+  assert.ok(beacon.expiresAt > Date.now())
+
+  // 2. Create shareable meetup & check guest /meet/:token page + guest check-in
+  const meetup = await (
+    await fetch(base + '/api/locations/meetup', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ title: 'Meet at St James Metro', lat: 54.9743, lng: -1.6213, when: '18:30' }),
+    })
+  ).json()
+  assert.ok(meetup.id && meetup.guestToken && meetup.shareUrl.includes('/meet/'))
+
+  const guestPage = await fetch(base + '/meet/' + meetup.guestToken)
+  assert.equal(guestPage.status, 200)
+  assert.match(await guestPage.text(), /Flatloop Live Meetup/)
+
+  const checkedIn = await (
+    await fetch(base + '/api/locations/meet/' + meetup.guestToken + '/checkin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Maya', lat: 54.9712, lng: -1.6191, note: '2 mins away' }),
+    })
+  ).json()
+  assert.ok(checkedIn.people.some((p) => p.name === 'Maya'))
+  assert.ok(checkedIn.people.some((p) => p.name === 'Alex'))
+
+  // 3. Stop beacon cleanly
+  const stopped = await (await fetch(base + '/api/locations/beacon/stop', { method: 'POST', headers: auth, body: '{}' })).json()
+  assert.equal(stopped.stopped, true)
+
+  // 4. Multi-email alert dispatch (gracefully logs locally when SMTP_URL is unset)
+  const alertRes = await (
+    await fetch(base + '/api/notifications/alert', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({
+        emails: ['uni@example.ac.uk', 'personal@example.org'],
+        subject: 'Flatloop Rent Reminder',
+        text: 'Monthly rent due in 3 days.',
+      }),
+    })
+  ).json()
+  assert.equal(alertRes.ok, true)
+  assert.equal(alertRes.results.length, 2)
+  assert.equal(alertRes.results[0].to, 'uni@example.ac.uk')
+})

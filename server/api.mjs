@@ -6,6 +6,7 @@ import { storage } from './store.mjs'
 import { campus } from './oidc.mjs'
 import { providers, suggest, signature } from './channels.mjs'
 import { createCallHub } from './calls.mjs'
+import { createLocationHub } from './locations.mjs'
 import { check, hash, threadFor, view } from '../shared/core.mjs'
 export function service(path, env, channels = providers(env)) {
   const e = { ...env, PUBLIC_ORIGIN: env.PUBLIC_ORIGIN || 'http://127.0.0.1:4040' }
@@ -30,7 +31,8 @@ export function service(path, env, channels = providers(env)) {
   const app = express(),
     db = storage(path, channels, e),
     sso = campus(e, db),
-    callHub = createCallHub(e)
+    callHub = createCallHub(e),
+    locationHub = createLocationHub()
   const throttle = (limit) =>
     rateLimit({
       limit,
@@ -43,9 +45,22 @@ export function service(path, env, channels = providers(env)) {
     helmet({
       contentSecurityPolicy: {
         directives: {
-          'img-src': ["'self'", 'data:', 'blob:'],
-          'font-src': ["'self'", 'data:'],
+          'img-src': [
+            "'self'",
+            'data:',
+            'blob:',
+            'https://server.arcgisonline.com',
+            'https://tile.openstreetmap.org',
+            'https://*.tile.openstreetmap.org',
+            'https://tiles.openfreemap.org',
+            'https://*.tile.opentopomap.org',
+            'https://api.openstreetcam.org',
+            'https://storage.googleapis.com',
+            'https://*.kartaview.org',
+          ],
+          'font-src': ["'self'", 'data:', 'https://tiles.openfreemap.org'],
           'media-src': ["'self'", 'data:', 'blob:'],
+          'frame-src': ["'self'", 'https://www.openstreetmap.org'],
           'worker-src': ["'self'", 'blob:', 'https://cdn.jsdelivr.net'],
           'script-src': ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", 'https://cdn.jsdelivr.net'],
           'connect-src': [
@@ -57,6 +72,16 @@ export function service(path, env, channels = providers(env)) {
             'https://*.huggingface.co',
             'https://cdn-lfs-us-1.hf.co',
             'https://cdn-lfs.hf.co',
+            'https://tiles.openfreemap.org',
+            'https://server.arcgisonline.com',
+            'https://tile.openstreetmap.org',
+            'https://*.tile.openstreetmap.org',
+            'https://*.tile.opentopomap.org',
+            'https://router.project-osrm.org',
+            'https://overpass-api.de',
+            'https://nominatim.openstreetmap.org',
+            'https://api.openstreetcam.org',
+            'https://*.kartaview.org',
           ],
           'upgrade-insecure-requests': null,
         },
@@ -152,6 +177,10 @@ export function service(path, env, channels = providers(env)) {
   app.post('/api/calls/guest/:token/signal', throttle(180), (q, r) =>
     r.json(callHub.guestAction(q.params.token, q.body)),
   )
+  app.get('/api/locations/meet/:token', throttle(60), (q, r) => r.json(locationHub.guestView(q.params.token)))
+  app.post('/api/locations/meet/:token/checkin', throttle(60), (q, r) =>
+    r.json(locationHub.guestCheckIn(q.params.token, q.body)),
+  )
   app.use('/api', (q, r, next) => (q.actor ? next() : r.status(401).json({ error: 'Sign in first.' })))
   app.get('/api/me', (q, r) => r.json(db.me(q.actor)))
   app.post('/api/logout', (q, r) => {
@@ -226,9 +255,58 @@ export function service(path, env, channels = providers(env)) {
     r.json(callHub.relaySignal(q.params.id, q.actor, meInfo?.user?.name || 'Resident', q.body))
   })
   app.post('/api/calls/:id/end', throttle(30), (q, r) => r.json(callHub.endCall(q.params.id, q.actor, q.body.reason || 'ended')))
+  app.post('/api/notifications/alert', throttle(20), async (q, r) => {
+    const emails = Array.isArray(q.body.emails) ? q.body.emails.slice(0, 8) : []
+    check(emails.length > 0, 'Add at least one notification email address.')
+    const results = []
+    for (const addr of emails) {
+      results.push(await channels.sendAlertEmail(addr, q.body.subject, q.body.text))
+    }
+    r.json({ ok: true, results })
+  })
+  app.get('/api/locations/live', (q, r) => r.json(locationHub.snapshot(String(q.query.homeId || ''))))
+  app.post('/api/locations/beacon', throttle(120), (q, r) => {
+    const meInfo = db.me(q.actor)
+    r.json(
+      locationHub.updateBeacon({
+        userId: q.actor,
+        name: q.body.name || meInfo?.user?.name || 'Resident',
+        homeId: q.body.homeId || '',
+        lat: q.body.lat,
+        lng: q.body.lng,
+        accuracy: q.body.accuracy,
+        heading: q.body.heading,
+        durationMinutes: q.body.durationMinutes,
+        note: q.body.note,
+      }),
+    )
+  })
+  app.post('/api/locations/beacon/stop', throttle(30), (q, r) => r.json(locationHub.stopBeacon(q.actor)))
+  app.post('/api/locations/meetup', throttle(30), (q, r) => {
+    const meInfo = db.me(q.actor)
+    r.json(
+      locationHub.createMeetup({
+        userId: q.actor,
+        name: q.body.name || meInfo?.user?.name || 'Resident',
+        homeId: q.body.homeId || '',
+        title: q.body.title,
+        lat: q.body.lat,
+        lng: q.body.lng,
+        address: q.body.address,
+        note: q.body.note,
+        when: q.body.when,
+        durationMinutes: q.body.durationMinutes,
+        origin,
+      }),
+    )
+  })
+  app.post('/api/locations/meetup/:id/delete', throttle(30), (q, r) =>
+    r.json(locationHub.deleteMeetup(q.params.id, q.actor)),
+  )
   app.use('/api', (q, r) => r.status(404).json({ error: 'Route unavailable.' }))
   app.get('/documents', (q, r) => r.sendFile(fileURLToPath(new URL('../public/index.html', import.meta.url))))
   app.get('/call/:token', (q, r) => r.sendFile(fileURLToPath(new URL('../public/call.html', import.meta.url))))
+  app.get('/meet/:token', (q, r) => r.sendFile(fileURLToPath(new URL('../public/meet.html', import.meta.url))))
   app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url)), { etag: false }))
   app.use((q, r) => {
     r.status(404).type('html').send(`<!doctype html>

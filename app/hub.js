@@ -185,17 +185,29 @@ export function renderVoiceHud(config = {}) {
     '<p style="text-align:center;font-weight:700;color:#f1f5f9;font-size:13.5px">' +
     escapeHtml(statusText) +
     '</p>' +
-    '<div class="pair" style="width:100%">' +
+    '<div class="pair" style="width:100%;flex-wrap:wrap">' +
     '<button type="button" class="chipBtn subtle" data-do="voiceHandsFree">' +
     icon('Repeat', 14) +
     ' Hands-free: ' +
     (voiceState.handsFree ? 'ON' : 'OFF') +
+    '</button>' +
+    '<button type="button" class="chipBtn ' +
+    (voiceState.wakeWordEnabled ? 'active' : 'subtle') +
+    '" data-do="voiceWakeToggle">' +
+    icon('Radio', 14) +
+    ' Wake "Hey Flatloop": ' +
+    (voiceState.wakeWordEnabled ? 'ON' : 'OFF') +
     '</button>' +
     '<button type="button" class="chipBtn subtle" data-do="voiceMute">' +
     icon(voiceState.muted ? 'VolumeX' : 'Volume2', 14) +
     (voiceState.muted ? ' Muted' : ' Audio ON') +
     '</button>' +
     '</div>' +
+    (voiceState.wakeWordStatus
+      ? '<small style="color:#c7d2fe;margin-top:6px;display:block;text-align:center">' +
+        escapeHtml(voiceState.wakeWordStatus) +
+        '</small>'
+      : '') +
     '</div>' +
     '<form id="voicePromptForm" style="margin-bottom:12px">' +
     '<div class="finder" style="padding:4px 6px 4px 14px">' +
@@ -236,15 +248,22 @@ export function renderVoiceHud(config = {}) {
     '<div class="voiceChips">' +
     [
       'Give me my residence briefing',
+      'Open 3D satellite maps & nearby transport',
+      'Share my live location to meet up',
       'Summarise my tenancy contract and red flags',
       'I am locked out of my flat',
-      'What documents are missing for council tax?',
+      'Send email reminders for my due tasks',
       'When is my next inspection or rent due?',
-      'Who is on chores this week?',
       'Switch to dark mode',
     ]
       .map((p) => '<button type="button" data-do="voiceQuick" data-val="' + escapeHtml(p) + '">' + escapeHtml(p) + '</button>')
       .join('') +
+    '</div>' +
+    '<div class="cardBlock" style="margin-bottom:10px">' +
+    '<div class="cardTop"><span class="cardTitle">' +
+    icon('Radio', 16) +
+    ' Wake Phone & Instant Hands-Free</span><span class="pill">iOS Siri + In-App</span></div>' +
+    '<small>On a locked iPhone, say <strong>“Hey Siri, talk to Flatloop”</strong>, <strong>“Hey Siri, ask Flatloop”</strong>, or <strong>“Hey Siri, open Flatloop maps”</strong> — native Apple AppIntents wake your phone, launch Flatloop, and start listening automatically. While inside Flatloop, toggle <strong>Wake “Hey Flatloop”</strong> above or tap the floating mic orb on any screen for 1-click talk.</small>' +
     '</div>' +
     '<div class="cardBlock">' +
     '<div class="cardTop"><span class="cardTitle">' +

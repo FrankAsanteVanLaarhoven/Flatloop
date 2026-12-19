@@ -24,6 +24,8 @@ export const voiceState = {
   kokoroProgress: '',
   selectedVoice: 'bf_emma',
   handsFree: true,
+  wakeWordEnabled: false,
+  wakeWordStatus: '',
   muted: false,
   interim: '',
   history: [],
@@ -31,6 +33,8 @@ export const voiceState = {
 
 let kokoroInstance = null
 let recognition = null
+let wakeRecognition = null
+let wakeCallback = null
 let activeAudio = null
 let onUpdateCb = null
 
@@ -257,9 +261,120 @@ export function speechRecognitionAvailable() {
   return typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition)
 }
 
+export function playWakeChime() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext
+    if (!AC) return
+    const ctx = new AC()
+    const now = ctx.currentTime
+    const freqs = [587.33, 880]
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(f, now + idx * 0.08)
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.08)
+      gain.gain.exponentialRampToValueAtTime(0.08, now + idx * 0.08 + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.08 + 0.19)
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      osc.start(now + idx * 0.08)
+      osc.stop(now + idx * 0.08 + 0.21)
+    })
+    setTimeout(() => ctx.close().catch(() => {}), 600)
+  } catch {}
+}
+
+export function stopWakeWordListener() {
+  voiceState.wakeWordEnabled = false
+  voiceState.wakeWordStatus = ''
+  if (wakeRecognition) {
+    try {
+      wakeRecognition.onend = null
+      wakeRecognition.stop()
+    } catch {}
+    wakeRecognition = null
+  }
+  notify()
+}
+
+export function startWakeWordListener(onWake) {
+  wakeCallback = onWake
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition
+  if (!SR) {
+    voiceState.wakeWordEnabled = false
+    voiceState.wakeWordStatus = 'Browser speech recognition unavailable — use Siri "Hey Siri, talk to Flatloop" on iPhone.'
+    notify()
+    return false
+  }
+  if (wakeRecognition) {
+    try {
+      wakeRecognition.onend = null
+      wakeRecognition.stop()
+    } catch {}
+    wakeRecognition = null
+  }
+  voiceState.wakeWordEnabled = true
+  voiceState.wakeWordStatus = 'Listening for "Hey Flatloop"…'
+  notify()
+
+  const launch = () => {
+    if (!voiceState.wakeWordEnabled || voiceState.status === 'listening') return
+    try {
+      const rec = new SR()
+      rec.lang = 'en-GB'
+      rec.continuous = true
+      rec.interimResults = true
+      wakeRecognition = rec
+      rec.onresult = (ev) => {
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const phrase = String(ev.results[i][0]?.transcript || '').trim()
+          const match = phrase.match(/\b(?:hey\s+|ok\s+|okay\s+|wake\s+)?flat\s*loop\b[,\s]*(.*)$/i)
+          if (match) {
+            const inlineCmd = (match[1] || '').trim()
+            try {
+              rec.onend = null
+              rec.stop()
+            } catch {}
+            wakeRecognition = null
+            playWakeChime()
+            wakeCallback?.(inlineCmd)
+            return
+          }
+        }
+      }
+      rec.onerror = (ev) => {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          voiceState.wakeWordEnabled = false
+          voiceState.wakeWordStatus = 'Microphone permission needed for wake word.'
+          notify()
+        }
+      }
+      rec.onend = () => {
+        wakeRecognition = null
+        if (voiceState.wakeWordEnabled && voiceState.status === 'standby') {
+          setTimeout(launch, 450)
+        }
+      }
+      rec.start()
+    } catch {
+      wakeRecognition = null
+    }
+  }
+  launch()
+  return true
+}
+
 export function startListening(onTranscript, onError) {
   stopSpeaking()
   stopListening()
+  if (wakeRecognition) {
+    try {
+      wakeRecognition.onend = null
+      wakeRecognition.stop()
+    } catch {}
+    wakeRecognition = null
+  }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition
   if (!SR) {
     onError?.('Live microphone recognition is unavailable in this browser. Type your command below.')
@@ -567,6 +682,36 @@ export async function processVoiceTurn(utterance, ctx) {
       reply = 'No rent reminder is configured yet. Opening Rent Reminders now.'
     }
     cta = { label: 'Open Rent Reminders', do: 'rent', val: '' }
+  }
+  // 7b. 3D Maps, Satellite, Street View, Transport, Shops & Live Location Meetup
+  else if (/\b(map|maps|globe|cesium|satellite|street view|navigate|directions|transport|metro|bus|shops|supermarket|share.*location|where am i|meet\s*up|meetup|find.*people)\b/.test(text)) {
+    const mode = /\b(street view|street)\b/.test(text)
+      ? 'street'
+      : /\b(shop|supermarket|grocery)\b/.test(text)
+        ? 'shops'
+        : /\b(transport|metro|bus|train|station)\b/.test(text)
+          ? 'transport'
+          : /\b(share.*location|live location|beacon|meet\s*up|meetup)\b/.test(text)
+            ? 'share'
+            : 'globe'
+    actions.openMaps?.(mode)
+    reply =
+      mode === 'share'
+        ? 'Opening Flatloop 3D Maps so you can share your live location beacon or create a meetup link.'
+        : mode === 'shops'
+          ? 'Opening 3D Maps and loading nearby supermarkets and shops around your residence.'
+          : mode === 'transport'
+            ? 'Opening 3D Maps with nearby Metro, rail, and bus stations.'
+            : mode === 'street'
+              ? 'Opening 3D Maps and Street View for your current area.'
+              : 'Opening the 3D Satellite Globe, Street View, navigation, and live meetup finder.'
+    cta = { label: 'Open 3D Maps', do: 'openMapsHub', val: '' }
+  }
+  // 7c. Notifications & Additional Email Alerts
+  else if (/\b(email alert|email reminder|additional email|send email|notification|notifications|alert settings)\b/.test(text)) {
+    actions.openNotifications?.()
+    reply = 'Opening Notifications & Additional Emails so you can manage scheduled alerts and extra email recipients.'
+    cta = { label: 'Open Notifications & Emails', do: 'notifications', val: '' }
   }
   // 8. Split a bill or log a repair directly
   else if (/\b(split|bill|electricity|gas|water|broadband|wifi|£\d+)\b/.test(text) && /\b(split|create|new|add|bill)\b/.test(text)) {

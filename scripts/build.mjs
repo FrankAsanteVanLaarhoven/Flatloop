@@ -9,10 +9,13 @@ if (site && (new URL(site).origin !== site || !site.startsWith('https://')))
 mkdirSync('public', { recursive: true })
 const html = read('index.html'),
   css = read('app.css')
-for (const file of ['reply.html', 'reply.js', 'call.html', 'call-guest.js', 'index.html', 'app.css', 'manifest.webmanifest'])
+for (const file of ['reply.html', 'reply.js', 'call.html', 'call-guest.js', 'meet.html', 'meet-guest.js', 'index.html', 'app.css', 'manifest.webmanifest'])
   writeFileSync('public/' + file, read(file))
 for (const bin of ['apple-touch-icon.png', 'icon-512.png'])
   writeFileSync('public/' + bin, readFileSync('app/' + bin))
+if (existsSync('node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs')) {
+  writeFileSync('public/maplibre-gl-worker.mjs', readFileSync('node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs'))
+}
 const personalPlugin = {
   name: 'flatloop-personal-profile',
   setup(b) {

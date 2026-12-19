@@ -180,6 +180,31 @@ def run():
             page.get_by_text("Capture & Read On-Device").first.wait_for()
             page.screenshot(path=str(SHOTS / "desktop-1440-live-doc-scanner.png"))
             page.locator('dialog [data-do="close"]').click()
+
+            # 3D Globe Maps, Satellite, Street View, Transport & Live Meetup Finder
+            page.locator('[data-do="tab"][data-val="Skills"]').click()
+            page.locator('[data-do="openMapsHub"]:visible').first.click()
+            page.get_by_text("3D Globe Satellite").first.wait_for()
+            page.get_by_text("Live Location Beacon & People Finder").first.wait_for()
+            page.wait_for_timeout(600)
+            page.screenshot(path=str(SHOTS / "desktop-1440-maps-3d-globe.png"))
+            page.locator('dialog [data-do="close"]').click()
+
+            # Notifications, Scheduled Task Prompts & Additional Emails
+            page.locator('[data-do="tab"][data-val="Profile"]').click()
+            page.locator('[data-do="notifications"]:visible').first.click()
+            page.get_by_text("Additional Notification Emails").first.wait_for()
+            page.locator('#addAlertEmailForm input[name="email"]').fill("student.alerts@example.ac.uk")
+            page.locator('#addAlertEmailForm input[name="label"]').fill("University Inbox")
+            page.locator('#addAlertEmailForm button[type="submit"]').click()
+            page.get_by_text("student.alerts@example.ac.uk").first.wait_for()
+            page.screenshot(path=str(SHOTS / "desktop-1440-notifications-emails.png"))
+            page.locator('dialog [data-do="close"]').click()
+
+            # Floating Instant Click-to-Talk 3D Neon Orb
+            page.locator("#instantTalkFab:visible").click()
+            page.get_by_text("Wake Phone & Instant Hands-Free").first.wait_for()
+            page.locator('dialog [data-do="close"]').click()
             page.close()
 
             # 2. Tablet 768px Dark Mode
@@ -208,6 +233,7 @@ def run():
             mob.screenshot(path=str(SHOTS / "mobile-390-dark-violet.png"))
             mob.locator('[data-do="tab"][data-val="Skills"]').click()
             mob.get_by_text("Emergency, lockout & 1-click triage").first.wait_for()
+            mob.wait_for_timeout(320)
             mob.screenshot(path=str(SHOTS / "mobile-390-hub-dark.png"))
             mob.locator('[data-do="tab"][data-val="Profile"]').click()
             mob.locator('[data-do="about"]').click()

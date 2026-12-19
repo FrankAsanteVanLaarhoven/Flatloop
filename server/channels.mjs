@@ -33,7 +33,7 @@ async function post(url, headers, body) {
 }
 export function providers(e) {
   const dev = e.LOCAL_OTP === '1' && e.NODE_ENV !== 'production',
-    email = !!(e.SMTP_URL && e.MAIL_FROM),
+    email = !!((e.SMTP_URL && e.MAIL_FROM) || (e.RESEND_API_KEY && e.MAIL_FROM)),
     sms = !!(e.TWILIO_SID && e.TWILIO_AUTH && e.TWILIO_FROM),
     model = !!e.OPENAI_API_KEY,
     tts = !!e.TTS_URL
@@ -47,7 +47,40 @@ export function providers(e) {
     e.META_FLOW_ID &&
     e.SUPPORT_EMAIL
   )
-  const mail = email ? nodemailer.createTransport(e.SMTP_URL) : null
+  const mail = e.SMTP_URL && e.MAIL_FROM ? nodemailer.createTransport(e.SMTP_URL) : null
+  async function sendAlertEmail(to, subject, text) {
+    const recipient = destination(to)
+    check(recipient.includes('@'), 'Invalid email recipient.')
+    const subj = clean(subject || 'Flatloop • Scheduled Reminder', 140)
+    const body = clean(text || 'You have an upcoming Flatloop task or alert.', 4000)
+    if (mail) {
+      const r = await mail.sendMail({
+        from: e.MAIL_FROM,
+        to: recipient,
+        subject: subj,
+        text: body,
+        disableFileAccess: true,
+        disableUrlAccess: true,
+      })
+      check(r.accepted?.length, 'Recipient not accepted.')
+      return { delivered: true, provider: 'smtp', id: r.messageId, to: recipient }
+    }
+    if (e.RESEND_API_KEY && e.MAIL_FROM) {
+      const r = await post(
+        'https://api.resend.com/emails',
+        { Authorization: 'Bearer ' + e.RESEND_API_KEY, 'Content-Type': 'application/json' },
+        JSON.stringify({ from: e.MAIL_FROM, to: [recipient], subject: subj, text: body }),
+      )
+      return { delivered: true, provider: 'resend', id: r.id || 'queued', to: recipient }
+    }
+    return {
+      delivered: false,
+      provider: 'local-log',
+      id: 'local_' + Date.now(),
+      to: recipient,
+      note: 'Server SMTP_URL/RESEND_API_KEY not configured — logged locally and ready for device mail dispatch.',
+    }
+  }
   const whats = (phone, data) => {
     check(wa, 'WhatsApp unavailable.')
     return post(
@@ -117,7 +150,7 @@ export function providers(e) {
       audio: Buffer.from(await r.arrayBuffer()),
     }
   }
-  return { dev, email, sms, model, tts, wa, send, whats, otp, speak }
+  return { dev, email, sms, model, tts, wa, send, sendAlertEmail, whats, otp, speak }
 }
 const shape = z
   .object({

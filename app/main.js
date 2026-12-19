@@ -39,6 +39,8 @@ import {
   shareText,
   hardwareBack,
   onNotice,
+  onDeepLink,
+  fireInstantAlert,
   schedule,
   photoData,
   describe,
@@ -57,8 +59,30 @@ import {
   stopListening,
   stopSpeaking,
   stopVoiceAll,
+  startWakeWordListener,
+  stopWakeWordListener,
+  playWakeChime,
   processVoiceTurn,
 } from './voice.js'
+import {
+  mapState,
+  mountSpatialMap,
+  destroySpatialMap,
+  setMapStyleMode,
+  flyToSpaceOrbit,
+  flyToHomeResidence,
+  searchPlaces,
+  loadNearbyCategory,
+  calculateRoute,
+  openStreetViewAt,
+  launchNativeStreetView,
+  startLiveLocationShare,
+  stopLiveLocationShare,
+  renderSpatialMapSheet,
+  shareMeetupUrl,
+  formatDistance,
+  formatDuration,
+} from './maps3d.js'
 import {
   renderThemeStudio,
   renderVoiceHud,
@@ -442,6 +466,7 @@ function modal(t, e, sheetKey = '') {
   wasOpen || dialog.showModal()
   dialog.scrollTop = 0
   pulseSpatialTransition(wasOpen ? 0.5 : 0.95)
+  if (sheetKey !== 'maps') destroySpatialMap()
   if (sheetKey === 'voice') {
     mountVoiceOrb3D(select('.arcReactor'), () => voiceState.status, () => getThemeState().accent)
   } else {
@@ -475,6 +500,7 @@ function closeModal() {
   if (activeSheet === 'contracts') stopContractRead()
   if (activeSheet === 'evidence') stopMediaRec()
   if (activeSheet === 'docScanner') stopCameraScanner()
+  if (activeSheet === 'maps') destroySpatialMap()
   if (activeSheet === 'calls' && callMgr.getState().active) {
     callMgr.setMinimized(true)
   }
@@ -703,11 +729,13 @@ async function logout(t = true) {
 }
 function syncAlerts() {
   if (!flat) return
-  let t = flat.id + me + localAlerts + JSON.stringify(tasks().map((e) => [e.id, e.due]))
+  const detailed = !!getLocal('alerts.detailed', false)
+  let t = flat.id + me + localAlerts + detailed + JSON.stringify(tasks().map((e) => [e.id, e.due]))
   t !== alertSignature &&
-    ((alertSignature = t), schedule(flat, me, localAlerts).catch((e) => toast(e.message)))
+    ((alertSignature = t), schedule(flat, me, localAlerts, false, detailed).catch((e) => toast(e.message)))
 }
 function landing() {
+  select('#instantTalkFab') && (select('#instantTalkFab').hidden = true)
   document.title = 'Sign in • Flatloop Student Housing'
   let t = !!server && config.connected
   root.className = 'welcome'
@@ -1135,6 +1163,14 @@ function hubRows() {
       'contract',
     ) +
     row(
+      'openMapsHub',
+      'Globe',
+      '3D Maps, Street View & live meetup',
+      '3D Globe Satellite, navigation, nearby transport/shops & live location finder',
+      'map',
+      'chore',
+    ) +
+    row(
       'contracts',
       'FileCheck2',
       'Contract analysis & obligations',
@@ -1260,11 +1296,12 @@ function profile() {
     row('voice', 'AudioLines', 'Active voice assistant', 'Kokoro-82M neural human voice') +
     row('emergency', 'Siren', 'Emergency & lockout desk', flat.emergencyDesk?.name || 'Configure provider call lines') +
     row('openCallsHub', 'Video', 'Wi-Fi calls & phone contacts', 'In-app audio/video calling & PiP walkthroughs') +
+    row('openMapsHub', 'Globe', '3D Maps, Street View & live meetup', 'Satellite globe, navigation, transport & people finder') +
     row('exportDossier', 'FileDown', 'Export ADR / Tenancy PDF Dossier', 'Printable SHA-256 evidence pack for MyDeposits or landlord') +
     row('building', 'Building2', 'My tenancy, landlord & room directory', [flat.building, flat.flatUnit, flat.postcode].filter(Boolean).join(' • ') || 'Edit personal & tenancy details') +
     row('flat', 'UsersRound', 'Manage residence members', 'Residents and room-sharing invites') +
     row('contacts', 'ContactRound', 'Property management contacts', 'Stored on this device') +
-    row('notifications', 'BellRing', 'Notifications') +
+    row('notifications', 'BellRing', 'Notifications & email alerts', 'Device reminders, task prompts & extra emails') +
     (demo
       ? row('demo', 'UsersRound', 'Switch resident view', 'Test flatmate permissions or reset workspace')
       : row('identity', 'GraduationCap', 'Sign-in methods', 'Email, phone and campus access') +
@@ -1301,8 +1338,112 @@ function overview() {
     button('route', 'Quick Action from Note', 'soft wide', 'SlidersHorizontal')
   )
 }
+function syncTalkFab() {
+  const fab = select('#instantTalkFab')
+  if (!fab) return
+  fab.hidden = !flat
+  const active = voiceState.status === 'listening' || voiceState.status === 'speaking'
+  fab.classList.toggle('live', active)
+  fab.classList.toggle('armed', !active && !!voiceState.wakeWordEnabled)
+}
+function getExtraAlertEmails() {
+  const list = getLocal('alertEmails', [])
+  return Array.isArray(list) ? list : []
+}
+function saveExtraAlertEmails(list) {
+  setLocal('alertEmails', list)
+}
+function getEmailAlertLog() {
+  const list = getLocal('alertLog', [])
+  return Array.isArray(list) ? list : []
+}
+function appendEmailAlertLog(entry) {
+  const next = [entry, ...getEmailAlertLog()].slice(0, 12)
+  setLocal('alertLog', next)
+}
+async function dispatchAlertToEmails(subject, body, emails = null) {
+  const targets = (emails || getExtraAlertEmails().map((e) => e.email)).filter(Boolean)
+  if (!targets.length) {
+    toast('Add at least one email address first')
+    return null
+  }
+  let res = null
+  if (server && token && !demo) {
+    try {
+      res = await api('notifications/alert', { emails: targets, subject, text: body })
+    } catch {}
+  }
+  const delivered = res?.results?.some((r) => r.delivered)
+  appendEmailAlertLog({
+    at: Date.now(),
+    to: targets,
+    subject,
+    status: delivered ? 'Sent via server SMTP' : 'Logged • ready via device mail',
+  })
+  if (!delivered) {
+    // Open native mail composer pre-filled if user wants instant dispatch without SMTP server
+    toast('Alert logged for ' + targets.length + ' email(s) — tap Mail app if offline')
+  } else {
+    toast('Email alert sent to ' + targets.length + ' recipient(s)')
+  }
+  return { delivered: !!delivered, targets, subject, body }
+}
+async function fetchLiveLocations() {
+  if (!server || !token || demo) return
+  try {
+    const r = await api('locations/live?homeId=' + encodeURIComponent(flat?.id || ''), null, true)
+    if (r) {
+      mapState.beacons = r.beacons || []
+      mapState.meetups = r.meetups || []
+      if (activeSheet === 'maps' && dialog.open) renderMapsInPlace()
+    }
+  } catch {}
+}
+function renderMapsInPlace() {
+  if (!flat) return
+  const meName = person(me)?.name || 'Resident'
+  const inside = select('#panel .inside')
+  const existingCanvas = select('#spatialMapCanvas')
+  if (activeSheet === 'maps' && dialog.open && inside && existingCanvas) {
+    // Preserve live MapLibre WebGL canvas while updating surrounding controls cleanly
+    const wrapper = document.createElement('div')
+    wrapper.innerHTML = renderSpatialMapSheet(flat, meName)
+    const freshCanvas = wrapper.querySelector('#spatialMapCanvas')
+    if (freshCanvas) freshCanvas.replaceWith(existingCanvas)
+    inside.innerHTML = ''
+    while (wrapper.firstChild) inside.appendChild(wrapper.firstChild)
+    const errEl = document.createElement('div')
+    errEl.id = 'error'
+    errEl.className = 'warning'
+    errEl.setAttribute('role', 'alert')
+    errEl.hidden = true
+    inside.appendChild(errEl)
+    return
+  }
+  modal('3D Globe Maps, Street View & Meetup', renderSpatialMapSheet(flat, meName), 'maps')
+  mountSpatialMap(select('#spatialMapCanvas'), {
+    onUpdate: () => {
+      if (activeSheet === 'maps' && dialog.open) renderMapsInPlace()
+    },
+    fetchLiveLocations,
+  })
+}
+function openInstantTalk(inlineCmd = '') {
+  if (!flat) return
+  playWakeChime()
+  modal('Flatloop Voice', renderVoiceHud(config), 'voice')
+  if (inlineCmd) {
+    working(() => runVoiceCommand(inlineCmd))
+    return
+  }
+  startListening(
+    (heard) => working(() => runVoiceCommand(heard)),
+    (err) => toast(err),
+  )
+}
 function render() {
   if (!flat) return
+  syncTalkFab()
   const activeThread = active()
   document.title =
     (mobileOpen && activeThread ? titleFor(activeThread) : tab === 'Skills' ? 'Housing Hub' : tab) +
@@ -1907,18 +2048,98 @@ function draftMessage() {
   )
 }
 function notifications() {
+  const extraEmails = getExtraAlertEmails()
+  const alertLog = getEmailAlertLog()
+  const detailedAlerts = !!getLocal('alerts.detailed', false)
+  const upcomingItems = [
+    ...dueList(flat, me).map((d) => ({ id: d.id, kind: 'thread', title: d.title, due: d.due })),
+    ...hubDueList(flat, me).map((d) => ({ id: d.id || '', kind: d.kind || 'todo', title: d.title, due: d.due })),
+  ]
+    .sort((a, b) => a.due - b.due)
+    .slice(0, 6)
+
+  const upcomingHtml = upcomingItems.length
+    ? '<div class="cardBlock" style="margin-top:12px"><strong>Upcoming scheduled alerts & task prompts</strong>' +
+      '<small class="muted" style="display:block;margin-bottom:8px">Tap Mark Done to complete directly, Snooze 1h, or Alert Now to notify your device & additional emails.</small>' +
+      upcomingItems
+        .map(
+          (it, idx) =>
+            '<div class="choreRow" style="margin-bottom:6px">' +
+            '<div style="min-width:0;flex:1"><strong>' +
+            escapeHtml(it.title) +
+            '</strong><small class="muted" style="display:block">' +
+            escapeHtml(it.kind.toUpperCase() + ' • Due ' + whenText(it.due)) +
+            '</small></div>' +
+            '<div class="pair">' +
+            (it.kind === 'todo' || it.kind === 'chore'
+              ? '<button type="button" class="chipBtn active" data-do="alertCompleteItem" data-val="' +
+                escapeHtml(it.kind + '|' + it.id + '|' + it.title) +
+                '">Mark Done</button>'
+              : '') +
+            '<button type="button" class="chipBtn subtle" data-do="alertTestNow" data-val="' +
+            idx +
+            '">Alert Now</button>' +
+            '</div></div>',
+        )
+        .join('') +
+      '</div>'
+    : ''
+
+  const extraEmailsHtml =
+    '<div class="cardBlock" style="margin-top:12px">' +
+    '<strong>Additional Notification Emails (Like WhatsApp Multi-Device Alerts)</strong>' +
+    '<small class="muted" style="display:block;margin-bottom:8px">Send scheduled task, rent, council tax, inspection, and meetup alerts to extra inboxes (personal, university, flatmate, or guarantor) alongside device notifications.</small>' +
+    (extraEmails.length
+      ? extraEmails
+          .map(
+            (em, i) =>
+              '<div class="choreRow" style="margin-bottom:6px">' +
+              '<div><strong>' +
+              escapeHtml(em.email) +
+              '</strong><small class="muted" style="display:block">' +
+              escapeHtml(em.label || 'Additional inbox') +
+              ' • Tasks, Rent, Council Tax & Inspections</small></div>' +
+              '<button type="button" class="chipBtn subtle" data-do="alertRemoveEmail" data-val="' +
+              i +
+              '">Remove</button></div>',
+          )
+          .join('')
+      : '<p class="muted" style="margin:4px 0 8px">No additional emails added yet.</p>') +
+    '<form id="addAlertEmailForm" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">' +
+    '<input name="email" type="email" required placeholder="Add email e.g. name@university.ac.uk" maxlength="160" />' +
+    '<div class="pair">' +
+    '<input name="label" placeholder="Label (University / Personal / Guarantor)" maxlength="60" style="flex:1" />' +
+    '<button type="submit" class="primary">Add Email</button>' +
+    '</div></form>' +
+    (extraEmails.length
+      ? '<div class="pair" style="margin-top:10px">' +
+        '<button type="button" class="chipBtn active" data-do="alertSendEmails">Send Due Schedule to Emails</button>' +
+        '<button type="button" class="chipBtn subtle" data-do="alertOpenMailApp">Open in Mail App</button>' +
+        '</div>'
+      : '') +
+    (alertLog.length
+      ? '<div style="margin-top:10px"><small class="muted"><strong>Recent email dispatches:</strong></small>' +
+        alertLog
+          .slice(0, 4)
+          .map((l) => '<small class="muted" style="display:block">' + escapeHtml(whenText(l.at) + ' • ' + l.to.join(', ') + ' • ' + l.status) + '</small>')
+          .join('') +
+        '</div>'
+      : '') +
+    '</div>'
+
   modal(
-    'Notifications',
+    'Notifications & Email Alerts',
     form(
       'alertsForm',
-      note('Follow-ups also appear in To do. Lock-screen notices do not show case details.') +
+      note('Follow-ups also appear in To do. Lock-screen notices do not show case details unless you opt in below.') +
         (native
-          ? toggle('Schedule device reminders for the active flat', 'local', localAlerts)
+          ? toggle('Schedule device reminders for the active flat', 'local', localAlerts) +
+            toggle('Show task title & Mark Done prompt on lock screen', 'detailed', detailedAlerts)
           : muted(
-              'Device reminders are available in the installed iOS and Android app. Keep this window open for in-app reminders.',
+              'Device reminders are available in the installed iOS and Android app. Keep this window open for in-app alerts, or add notification emails below.',
             )) +
         (demo
-          ? muted('Email, SMS and WhatsApp are off in the sample flat.')
+          ? muted('SMS and WhatsApp server channels are off in the sample flat — device & additional email alerts work below.')
           : toggle(
               'Email me when a check-in is due',
               'email',
@@ -1951,7 +2172,10 @@ function notifications() {
               .map((t) => muted(escapeHtml(t.channel + ' • ' + t.stage + ' • ' + whenText(t.updated))))
               .join('')
           : ''),
-    ),
+    ) +
+      upcomingHtml +
+      extraEmailsHtml,
+    'notifications',
   )
 }
 function identity() {
@@ -2202,6 +2426,249 @@ async function action(intent, value) {
       callsModalTab = value === 'contacts' ? 'contacts' : 'call'
       if (callMgr.getState().active) callMgr.setMinimized(false)
       openCallsModal()
+      break
+    }
+    case 'openMapsHub': {
+      renderMapsInPlace()
+      break
+    }
+    case 'mapStyle':
+      setMapStyleMode(value || 'globe')
+      break
+    case 'mapOrbit':
+      flyToSpaceOrbit()
+      break
+    case 'mapHome':
+      flyToHomeResidence()
+      break
+    case 'mapStreetNow':
+      await openStreetViewAt(mapState.selectedPlace || mapState.myPos || mapState.center)
+      break
+    case 'mapCloseStreet':
+      mapState.streetView = null
+      renderMapsInPlace()
+      break
+    case 'mapOpen360': {
+      const sv = mapState.streetView || mapState.selectedPlace || mapState.center
+      launchNativeStreetView(sv.lat, sv.lng, value || 'google')
+      break
+    }
+    case 'mapLocateMe':
+      if (navigator.geolocation) {
+        toast('Locating your GPS position…')
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            mapState.myPos = {
+              lat: Number(pos.coords.latitude.toFixed(6)),
+              lng: Number(pos.coords.longitude.toFixed(6)),
+              accuracy: Math.round(pos.coords.accuracy || 15),
+              updatedAt: Date.now(),
+            }
+            mapState.selectedPlace = { name: 'My GPS Location', kind: 'Live GPS', ...mapState.myPos, address: `${mapState.myPos.lat}, ${mapState.myPos.lng}` }
+            renderMapsInPlace()
+            toast('Centred on your live GPS coordinates')
+          },
+          () => toast('Enable Location Services in device settings to centre on GPS.'),
+          { enableHighAccuracy: true, timeout: 10000 },
+        )
+      } else {
+        toast('Geolocation unavailable in this browser.')
+      }
+      break
+    case 'mapCat':
+      await loadNearbyCategory(value || 'transport')
+      break
+    case 'mapNavPoi': {
+      const p = (mapState.pois || [])[Number(value)]
+      if (p) await calculateRoute(p, mapState.routeMode)
+      break
+    }
+    case 'mapStreetPoi': {
+      const p = (mapState.pois || [])[Number(value)]
+      if (p) await openStreetViewAt(p)
+      break
+    }
+    case 'mapMeetPoi': {
+      const p = (mapState.pois || [])[Number(value)]
+      if (p) {
+        mapState.selectedPlace = p
+        renderMapsInPlace()
+        toast('Selected "' + p.name + '" — tap Create Meetup Pin to share link')
+      }
+      break
+    }
+    case 'mapRouteMode':
+      if (mapState.route && mapState.selectedPlace) {
+        await calculateRoute(mapState.selectedPlace, value || 'foot')
+      } else {
+        mapState.routeMode = value || 'foot'
+        renderMapsInPlace()
+      }
+      break
+    case 'mapSpeakRoute':
+      if (mapState.route) {
+        const spoken = `Route to ${mapState.route.destName}: ${formatDuration(mapState.route.durationS)}, ${formatDistance(mapState.route.distanceM)}. ${mapState.route.steps.slice(0, 4).join('. ')}`
+        speakText(spoken, { server, token, config })
+      }
+      break
+    case 'mapClearRoute':
+      mapState.route = null
+      renderMapsInPlace()
+      break
+    case 'mapShareDur':
+      mapState.shareDuration = Number(value) || 60
+      renderMapsInPlace()
+      break
+    case 'mapStartShare': {
+      const myName = person(me)?.name || 'Resident'
+      startLiveLocationShare(mapState.shareDuration, 'Live location (' + myName + ')', async (pos, mins, noteText) => {
+        if (server && token && !demo) {
+          try {
+            await api('locations/beacon', {
+              homeId: flat.id,
+              name: myName,
+              lat: pos.lat,
+              lng: pos.lng,
+              accuracy: pos.accuracy,
+              heading: pos.heading,
+              durationMinutes: mins,
+              note: noteText,
+            })
+            fetchLiveLocations()
+          } catch {}
+        } else {
+          mapState.beacons = [
+            { userId: me, name: myName + ' (You)', lat: pos.lat, lng: pos.lng, note: noteText, updatedAt: Date.now() },
+            ...mapState.beacons.filter((b) => b.userId !== me),
+          ]
+        }
+      })
+      toast('Live location sharing started (' + mapState.shareDuration + ' min)')
+      break
+    }
+    case 'mapStopShare':
+      stopLiveLocationShare(async () => {
+        mapState.beacons = mapState.beacons.filter((b) => b.userId !== me)
+        if (server && token && !demo) {
+          try {
+            await api('locations/beacon/stop', {})
+          } catch {}
+        }
+      })
+      toast('Live location sharing stopped')
+      break
+    case 'mapPostPinChat': {
+      const pos = mapState.myPos || mapState.selectedPlace || mapState.center
+      const g = group()
+      if (g) {
+        const label = mapState.selectedPlace?.name || 'My live location'
+        const osmUrl = `https://www.openstreetmap.org/?mlat=${pos.lat.toFixed(5)}&mlon=${pos.lng.toFixed(5)}#map=17/${pos.lat.toFixed(5)}/${pos.lng.toFixed(5)}`
+        await command({
+          op: 'post',
+          thread: g.id,
+          text: `📍 Live Location Pin — ${label} (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}) • Map: ${osmUrl}`,
+        })
+        toast('Location pin posted to ' + g.title)
+      }
+      break
+    }
+    case 'mapFlyCoords': {
+      const [la, ln, lbl] = String(value || '').split(',')
+      if (la && ln) {
+        mapState.selectedPlace = { lat: Number(la), lng: Number(ln), name: lbl || 'Live Pin', kind: 'Live Pin' }
+        renderMapsInPlace()
+      }
+      break
+    }
+    case 'mapNavCoords': {
+      const [la, ln, lbl] = String(value || '').split(',')
+      if (la && ln) {
+        await calculateRoute({ lat: Number(la), lng: Number(ln), name: lbl || 'Meetup' }, mapState.routeMode)
+      }
+      break
+    }
+    case 'mapShareMeetup': {
+      const out = await shareMeetupUrl(value, 'Flatloop Live Meetup')
+      toast(out === 'Copied' ? 'Live meetup link copied!' : 'Meetup link shared!')
+      break
+    }
+    case 'instantTalk':
+      openInstantTalk()
+      break
+    case 'voiceWakeToggle':
+      if (voiceState.wakeWordEnabled) {
+        stopWakeWordListener()
+        toast('In-app wake word "Hey Flatloop" turned OFF')
+      } else {
+        const ok = startWakeWordListener((inlineCmd) => openInstantTalk(inlineCmd))
+        toast(ok ? 'Listening for "Hey Flatloop" while app is open' : 'Use "Hey Siri, talk to Flatloop" on iPhone')
+      }
+      syncTalkFab()
+      if (activeSheet === 'voice' && dialog.open) modal('Flatloop Voice', renderVoiceHud(config), 'voice')
+      break
+    case 'alertRemoveEmail': {
+      const list = getExtraAlertEmails()
+      list.splice(Number(value), 1)
+      saveExtraAlertEmails(list)
+      notifications()
+      toast('Notification email removed')
+      break
+    }
+    case 'alertCompleteItem': {
+      const [kind, itemId, title] = String(value || '').split('|')
+      if (kind === 'todo' && itemId) {
+        await command({ op: 'todo', action: 'toggle', todoId: itemId })
+        toast('Completed: ' + (title || 'Task'))
+      } else if (kind === 'chore' && itemId) {
+        await command({ op: 'chore', action: 'complete', choreId: itemId })
+        toast('Chore completed: ' + (title || 'Chore'))
+      }
+      notifications()
+      break
+    }
+    case 'alertTestNow': {
+      const allDue = [
+        ...dueList(flat, me).map((d) => ({ id: d.id, kind: 'thread', title: d.title, due: d.due })),
+        ...hubDueList(flat, me).map((d) => ({ id: d.id || '', kind: d.kind || 'todo', title: d.title, due: d.due })),
+      ].sort((a, b) => a.due - b.due)
+      const it = allDue[Number(value)] || { title: 'Scheduled Flatloop Task', kind: 'todo', due: Date.now() }
+      const fired = await fireInstantAlert(
+        'Flatloop • Action Required',
+        `Task due: ${it.title} (${whenText(it.due)}). Tap Mark Completed when done.`,
+        { home: flat.id, hubKind: it.kind, itemId: it.id, title: it.title },
+      )
+      const emails = getExtraAlertEmails().map((e) => e.email)
+      if (emails.length) {
+        await dispatchAlertToEmails(
+          `Flatloop Task Reminder: ${it.title}`,
+          `Flatloop Scheduled Alert\n\nTask: ${it.title}\nType: ${it.kind}\nDue: ${whenText(it.due)}\nResidence: ${flat.name}\n\nOpen Flatloop to mark this task completed.`,
+          emails,
+        )
+      }
+      toast(fired ? 'Device notification & email alerts triggered' : 'In-app & email reminder triggered')
+      notifications()
+      break
+    }
+    case 'alertSendEmails': {
+      const allDue = [
+        ...dueList(flat, me).map((d) => `• [Thread] ${d.title} — due ${whenText(d.due)}`),
+        ...hubDueList(flat, me).map((d) => `• [${d.kind.toUpperCase()}] ${d.title} — due ${whenText(d.due)}`),
+      ].slice(0, 12)
+      const body = `Flatloop Scheduled Reminders for ${flat.name}\n\n${allDue.length ? allDue.join('\n') : 'All tasks currently up to date!'}\n\nOpen Flatloop to complete or snooze any item.`
+      await dispatchAlertToEmails(`Flatloop Schedule Digest • ${flat.name}`, body)
+      notifications()
+      break
+    }
+    case 'alertOpenMailApp': {
+      const emails = getExtraAlertEmails().map((e) => e.email)
+      if (!emails.length) break
+      const allDue = [
+        ...dueList(flat, me).map((d) => `- ${d.title} (${whenText(d.due)})`),
+        ...hubDueList(flat, me).map((d) => `- [${d.kind}] ${d.title} (${whenText(d.due)})`),
+      ].slice(0, 10)
+      const subject = encodeURIComponent(`Flatloop Scheduled Reminders • ${flat.name}`)
+      const body = encodeURIComponent(`Upcoming tasks & due dates for ${flat.name}:\n\n${allDue.join('\n')}\n\nSent from Flatloop`)
+      location.href = `mailto:${encodeURIComponent(emails.join(','))}?subject=${subject}&body=${body}`
       break
     }
     case 'chatCallAudio':
@@ -3587,11 +4054,73 @@ async function handleForm(element) {
           waHome: o ? account.prefs.waHome : flat.id,
         })
       }
+      const detailed = !!fields.detailed
+      setLocal('alerts.detailed', detailed)
       native &&
-        ((localAlerts = await schedule(flat, me, !!fields.local, true)),
+        ((localAlerts = await schedule(flat, me, !!fields.local, true, detailed)),
         setLocal('alerts.' + (demo ? 'demo' : me), localAlerts))
       closeModal()
       toast('Reminder preferences updated')
+      break
+    }
+    case 'addAlertEmailForm': {
+      const addr = clean(fields.email || '', 160).toLowerCase()
+      check(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr), 'Enter a valid email address.')
+      const list = getExtraAlertEmails()
+      if (!list.some((x) => x.email === addr)) {
+        list.push({ email: addr, label: clean(fields.label || 'Additional inbox', 60) })
+        saveExtraAlertEmails(list)
+      }
+      notifications()
+      toast('Added ' + addr + ' to notification alerts')
+      break
+    }
+    case 'mapSearchForm': {
+      await searchPlaces(fields.q || '')
+      break
+    }
+    case 'meetupForm': {
+      const sel = mapState.selectedPlace || mapState.myPos || mapState.center
+      const myName = person(me)?.name || 'Resident'
+      let created = null
+      if (server && token && !demo) {
+        try {
+          created = await api('locations/meetup', {
+            homeId: flat.id,
+            name: myName,
+            title: fields.title || 'Flatloop Meetup',
+            lat: sel.lat,
+            lng: sel.lng,
+            address: sel.address || sel.name || '',
+            when: fields.when || 'Now',
+            note: fields.note || '',
+          })
+        } catch {}
+      }
+      if (!created) {
+        const osmUrl = `https://www.openstreetmap.org/?mlat=${sel.lat.toFixed(5)}&mlon=${sel.lng.toFixed(5)}#map=17/${sel.lat.toFixed(5)}/${sel.lng.toFixed(5)}`
+        created = {
+          id: 'meet_' + uid().slice(0, 8),
+          title: clean(fields.title || 'Flatloop Meetup', 80),
+          when: clean(fields.when || 'Now', 60),
+          address: sel.address || sel.name || '',
+          lat: sel.lat,
+          lng: sel.lng,
+          shareUrl: osmUrl,
+          guestPins: [],
+        }
+      }
+      mapState.meetups = [created, ...mapState.meetups.filter((m) => m.id !== created.id)]
+      const g = group()
+      if (g) {
+        await command({
+          op: 'post',
+          thread: g.id,
+          text: `📍 Meetup Created: ${created.title} (${created.when}) • ${created.address || `${created.lat.toFixed(4)}, ${created.lng.toFixed(4)}`} • Live Tracker: ${created.shareUrl}`,
+        })
+      }
+      renderMapsInPlace()
+      toast('Meetup created & shared to flat chat!')
       break
     }
     case 'voicePromptForm': {
@@ -4003,6 +4532,14 @@ async function runVoiceCommand(utterance) {
       openPrefilledCase: (kind, parsed) => {
         caseForm(kind, { ...parsed, via: 'Loop Voice' })
       },
+      openMaps: (mode) => {
+        renderMapsInPlace()
+        if (mode === 'shops' || mode === 'transport') loadNearbyCategory(mode)
+        else if (mode === 'street') openStreetViewAt(mapState.selectedPlace || mapState.center)
+      },
+      openNotifications: () => {
+        notifications()
+      },
     },
   })
   if (activeSheet === 'voice' && dialog.open) {
@@ -4010,6 +4547,7 @@ async function runVoiceCommand(utterance) {
   }
 }
 setVoiceListener(() => {
+  syncTalkFab()
   if (activeSheet === 'voice' && dialog.open) {
     const activeEl = document.activeElement
     if (activeEl?.name !== 'utterance') {
@@ -4028,9 +4566,11 @@ dialog.addEventListener('close', () => {
     stopVoiceAll()
     unmountVoiceOrb3D()
   }
+  if (activeSheet === 'maps') destroySpatialMap()
   if (activeSheet === 'contracts') stopContractRead()
   if (activeSheet === 'evidence') stopMediaRec()
   if (activeSheet === 'docScanner') stopCameraScanner()
+  if (activeSheet === 'maps') destroySpatialMap()
   if (activeSheet === 'calls' && callMgr.getState().active) {
     callMgr.setMinimized(true)
   }
@@ -4231,8 +4771,39 @@ select('#photoPicker').addEventListener('change', (t) =>
 hardwareBack(() =>
   dialog.open ? (closeModal(), true) : mobileOpen ? ((mobileOpen = false), render(), true) : false,
 )
-onNotice((t) => {
+onNotice((t, actionId = 'tap') => {
+  if (!t || !flat) return
+  if (actionId === 'MARK_DONE' && t.hubKind === 'todo' && t.itemId) {
+    working(async () => {
+      await command({ op: 'todo', action: 'toggle', todoId: t.itemId })
+      toast('Task marked completed from notification!')
+    })
+    return
+  }
+  if (actionId === 'MARK_DONE' && t.hubKind === 'chore' && t.itemId) {
+    working(async () => {
+      await command({ op: 'chore', action: 'complete', choreId: t.itemId })
+      toast('Chore marked completed from notification!')
+    })
+    return
+  }
+  if (actionId === 'SNOOZE_1H') {
+    toast('Reminder snoozed for 1 hour')
+    return
+  }
   t?.home === flat?.id && tBy(t.thread) && openThread(t.thread)
+})
+onDeepLink((url) => {
+  const s = String(url || '').toLowerCase()
+  if (!flat) return
+  if (s.includes('voice')) {
+    openInstantTalk()
+  } else if (s.includes('maps')) {
+    renderMapsInPlace()
+  } else if (s.includes('todo')) {
+    tab = 'Alerts'
+    render()
+  }
 })
 var previousTime = Date.now()
 setInterval(() => {
@@ -4240,7 +4811,23 @@ setInterval(() => {
   let t = Date.now(),
     e = tasks().filter((a) => a.due <= t && a.due > previousTime)
   previousTime = t
-  e.length && (toast('A follow-up is due. Check To do.'), dialog.open || render())
+  if (e.length) {
+    const first = e[0]
+    toast('Task due: ' + (first.title || 'Check To do'))
+    fireInstantAlert('Flatloop • Task Due', `${first.title || 'Follow-up due'} — open Flatloop to mark complete.`, {
+      home: flat.id,
+      thread: first.id || '',
+    }).catch(() => {})
+    const extraEmails = getExtraAlertEmails().map((x) => x.email)
+    if (extraEmails.length) {
+      dispatchAlertToEmails(
+        `Flatloop Due Now: ${first.title || 'Scheduled task'}`,
+        `Your scheduled Flatloop task "${first.title || 'Follow-up'}" is due now in ${flat.name}. Open Flatloop to mark it completed.`,
+        extraEmails,
+      ).catch(() => {})
+    }
+    dialog.open || render()
+  }
 }, 5000)
 setInterval(() => sync().catch(() => {}), 4500)
 document.addEventListener('visibilitychange', () => {

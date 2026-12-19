@@ -3,6 +3,96 @@ import Capacitor
 import ContactsUI
 import LocalAuthentication
 import AVFoundation
+import UserNotifications
+import AppIntents
+
+extension Notification.Name {
+    static let flatloopOpenRoute = Notification.Name("uk.flatloop.openRoute")
+}
+
+final class FlatloopPendingLaunch {
+    static let shared = FlatloopPendingLaunch()
+    var route: String?
+}
+
+@available(iOS 16.0, *)
+struct TalkToFlatloopIntent: AppIntent {
+    static var title: LocalizedStringResource = "Talk to Flatloop"
+    static var description = IntentDescription("Wakes Flatloop and starts instant hands-free voice listening.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        FlatloopPendingLaunch.shared.route = "flatloop://voice?autolisten=1"
+        NotificationCenter.default.post(name: .flatloopOpenRoute, object: "flatloop://voice?autolisten=1")
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct OpenFlatloopMapsIntent: AppIntent {
+    static var title: LocalizedStringResource = "Open Flatloop 3D Maps"
+    static var description = IntentDescription("Opens Flatloop 3D Satellite Globe, Street View, navigation, and meetup finder.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        FlatloopPendingLaunch.shared.route = "flatloop://maps"
+        NotificationCenter.default.post(name: .flatloopOpenRoute, object: "flatloop://maps")
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct CheckFlatloopTasksIntent: AppIntent {
+    static var title: LocalizedStringResource = "Check Flatloop Tasks"
+    static var description = IntentDescription("Opens your upcoming Flatloop reminders, rent dates, and tasks.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        FlatloopPendingLaunch.shared.route = "flatloop://todo"
+        NotificationCenter.default.post(name: .flatloopOpenRoute, object: "flatloop://todo")
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct FlatloopAppShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: TalkToFlatloopIntent(),
+            phrases: [
+                "Talk to \(.applicationName)",
+                "Ask \(.applicationName)",
+                "Listen in \(.applicationName)",
+                "Wake \(.applicationName)",
+                "Hey \(.applicationName)"
+            ],
+            shortTitle: "Talk to Flatloop",
+            systemImageName: "waveform.circle.fill"
+        )
+        AppShortcut(
+            intent: OpenFlatloopMapsIntent(),
+            phrases: [
+                "Open \(.applicationName) maps",
+                "Show \(.applicationName) globe",
+                "Find meetup in \(.applicationName)"
+            ],
+            shortTitle: "Flatloop 3D Maps",
+            systemImageName: "globe.europe.africa.fill"
+        )
+        AppShortcut(
+            intent: CheckFlatloopTasksIntent(),
+            phrases: [
+                "Check \(.applicationName) tasks",
+                "Show \(.applicationName) reminders"
+            ],
+            shortTitle: "Flatloop Tasks",
+            systemImageName: "checklist"
+        )
+    }
+}
 
 class FlatloopViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
@@ -13,8 +103,35 @@ class FlatloopViewController: CAPBridgeViewController {
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
+    private func registerNotificationCategories() {
+        let doneAction = UNNotificationAction(
+            identifier: "MARK_DONE",
+            title: "Mark Completed",
+            options: [.foreground]
+        )
+        let snoozeAction = UNNotificationAction(
+            identifier: "SNOOZE_1H",
+            title: "Snooze 1 hour",
+            options: []
+        )
+        let taskCategory = UNNotificationCategory(
+            identifier: "FLATLOOP_TASK",
+            actions: [doneAction, snoozeAction],
+            intentIdentifiers: [],
+            options: [.customDismissAction]
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([taskCategory])
+    }
+
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        registerNotificationCategories()
+        if #available(iOS 16.0, *) {
+            FlatloopAppShortcuts.updateAppShortcutParameters()
+        }
+        if let url = connectionOptions.urlContexts.first?.url {
+            FlatloopPendingLaunch.shared.route = url.absoluteString
+        }
 
         window = UIWindow(windowScene: windowScene)
         window?.rootViewController = FlatloopViewController()
@@ -24,6 +141,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        if let url = URLContexts.first?.url {
+            FlatloopPendingLaunch.shared.route = url.absoluteString
+            NotificationCenter.default.post(name: .flatloopOpenRoute, object: url.absoluteString)
+        }
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }
 
@@ -43,9 +164,35 @@ public class FlatloopNativePlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerD
         CAPPluginMethod(name: "pickContacts", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authenticateFaceID", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openDualCamWalkthrough", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "consumePendingRoute", returnType: CAPPluginReturnPromise),
     ]
 
     private var pendingContactCall: CAPPluginCall?
+    private var routeObserver: NSObjectProtocol?
+
+    public override func load() {
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: .flatloopOpenRoute,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            if let route = note.object as? String {
+                self?.notifyListeners("deepLink", data: ["url": route], retainUntilConsumed: true)
+            }
+        }
+    }
+
+    deinit {
+        if let obs = routeObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
+    @objc func consumePendingRoute(_ call: CAPPluginCall) {
+        let r = FlatloopPendingLaunch.shared.route ?? ""
+        FlatloopPendingLaunch.shared.route = nil
+        call.resolve(["url": r])
+    }
 
     @objc func capabilities(_ call: CAPPluginCall) {
         let ctx = LAContext()
@@ -63,6 +210,7 @@ public class FlatloopNativePlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerD
             "biometrics": bio,
             "biometryType": bioType,
             "multiCam": AVCaptureMultiCamSession.isMultiCamSupported,
+            "siriAppIntents": true,
         ])
     }
 

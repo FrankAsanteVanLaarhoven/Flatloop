@@ -130,6 +130,8 @@ import {
   Maximize2,
   UserPlus,
   Smartphone,
+  Globe,
+  Navigation,
 } from 'lucide'
 
 const symbols = {
@@ -264,6 +266,8 @@ const symbols = {
   Maximize2,
   UserPlus,
   Smartphone,
+  Globe,
+  Navigation,
 }
 
 function icon(name, size = 20, cls = '') {

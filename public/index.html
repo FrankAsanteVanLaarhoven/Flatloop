@@ -38,6 +38,21 @@
     <canvas id="spatial3dCanvas" class="spatial3dCanvas" aria-hidden="true"></canvas>
     <div id="root"></div>
     <div id="callPipDock" class="callPipDock" hidden aria-live="polite"></div>
+    <button
+      id="instantTalkFab"
+      type="button"
+      class="instantTalkFab"
+      data-do="instantTalk"
+      aria-label="Instant Click to Talk to Flatloop"
+      title="Instant Click to Talk (or say Hey Flatloop)"
+      hidden
+    >
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+        <line x1="12" x2="12" y1="19" y2="22" />
+      </svg>
+    </button>
     <dialog closedby="any" aria-labelledby="dialogTitle"><div id="panel"></div></dialog>
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <input id="photoPicker" type="file" accept="image/*" hidden />

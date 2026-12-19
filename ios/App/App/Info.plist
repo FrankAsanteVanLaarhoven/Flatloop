@@ -22,12 +22,29 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>uk.flatloop.mobile</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>flatloop</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan invoices and documents, record housing evidence, and make Wi-Fi video walkthrough calls.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Show your live location on the 3D map, find nearby transport and shops, and share temporary meetup pins with flatmates.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Make encrypted Wi-Fi voice and video calls, dictate notes, and use Flatloop Active Voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Listen for hands-free Flatloop voice commands and wake-word activation.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Link your phone contacts so you can call flatmates, family, or property managers over Wi-Fi or phone.</string>
 	<key>NSFaceIDUsageDescription</key>

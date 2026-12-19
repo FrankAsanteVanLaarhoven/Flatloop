@@ -3612,6 +3612,216 @@ nav button.on svg {
     0 0 28px -4px var(--neon-glow) !important;
 }
 
+/* ============================================================================
+   INSTANT CLICK-TO-TALK 3D NEON ORB & CESIUM-STYLE 3D GLOBE MAP UI
+   ============================================================================ */
+.instantTalkFab {
+  position: fixed;
+  right: 22px;
+  bottom: 24px;
+  z-index: 45;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.36);
+  background: linear-gradient(145deg, #818cf8 0%, var(--accent) 55%, #1e1b4b 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.55),
+    inset 0 -4px 6px rgba(15, 23, 42, 0.42),
+    0 14px 30px -6px rgba(30, 27, 75, 0.62),
+    0 0 22px -2px var(--neon-soft);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
+}
+.instantTalkFab[hidden] {
+  display: none !important;
+}
+.instantTalkFab:hover {
+  transform: translateY(-3px) scale(1.06);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.65),
+    inset 0 -4px 6px rgba(15, 23, 42, 0.42),
+    0 18px 36px -6px rgba(30, 27, 75, 0.72),
+    0 0 32px 2px var(--neon-glow);
+}
+.instantTalkFab:active {
+  transform: translateY(1px) scale(0.95);
+}
+.instantTalkFab.live,
+.instantTalkFab.armed {
+  animation: neonPulse 2.2s ease-in-out infinite;
+  border-color: var(--neon-glow);
+}
+.instantTalkFab.live {
+  background: linear-gradient(145deg, #fb7185 0%, #e11d48 56%, #881337 100%);
+  animation: urgentNeonPulse 1.6s ease-in-out infinite;
+}
+@media (max-width: 760px) {
+  .instantTalkFab {
+    right: 16px;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    width: 52px;
+    height: 52px;
+  }
+}
+
+/* Spatial 3D Globe & Satellite Map Container + MapLibre GL Core Styles */
+.spatialMapCanvas {
+  position: relative;
+  width: 100%;
+  height: 360px;
+  border-radius: 22px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #1e1b4b 0%, #090d22 100%);
+  border: 1.5px solid var(--neon-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 18px 40px -12px rgba(7, 10, 28, 0.56),
+    0 0 26px -6px var(--neon-soft);
+}
+.spatialMapCanvas .maplibregl-canvas-container,
+.spatialMapCanvas .maplibregl-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  outline: none;
+}
+.spatialMapCanvas .maplibregl-control-container {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.spatialMapCanvas .maplibregl-ctrl-top-right {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+}
+.spatialMapCanvas .maplibregl-ctrl-group {
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(165, 180, 252, 0.34);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+}
+.spatialMapCanvas .maplibregl-ctrl-group button {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  background: transparent;
+  color: #f8fafc;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.spatialMapCanvas .maplibregl-ctrl-group button + button {
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+.spatialMapCanvas .maplibregl-ctrl-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 16px 16px;
+}
+.spatialMapCanvas .maplibregl-ctrl-zoom-in .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f8fafc' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E");
+}
+.spatialMapCanvas .maplibregl-ctrl-zoom-out .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f8fafc' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+}
+.spatialMapCanvas .maplibregl-ctrl-compass .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpolygon points='12,3 16,12 12,10 8,12' fill='%23fb7185'/%3E%3Cpolygon points='12,21 16,12 12,14 8,12' fill='%23cbd5e1'/%3E%3C/svg%3E");
+}
+.spatialMapCanvas .maplibregl-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+.mapFallback {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  height: 100%;
+  color: #e2e8f0;
+}
+.mapToolbar {
+  margin-bottom: 10px;
+}
+
+/* 3D Glowing Non-Green Map Pins */
+.flMapPin {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45), 0 0 14px var(--neon-glow);
+  transition: transform 0.16s ease;
+}
+.flMapPin:hover {
+  transform: scale(1.22);
+}
+.flMapPin.home {
+  background: linear-gradient(145deg, #818cf8, #4f46e5);
+  width: 28px;
+  height: 28px;
+}
+.flMapPin.me {
+  background: linear-gradient(145deg, #38bdf8, #0284c7);
+  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.28), 0 0 18px #38bdf8;
+}
+.flMapPin.poi {
+  background: linear-gradient(145deg, #fbbf24, #ea580c);
+  width: 20px;
+  height: 20px;
+}
+.flMapPin.person {
+  background: linear-gradient(145deg, #c084fc, #7c3aed);
+  box-shadow: 0 0 0 6px rgba(192, 132, 252, 0.28), 0 0 16px #a855f7;
+}
+.flMapPin.meetup {
+  background: linear-gradient(145deg, #fb7185, #e11d48);
+  width: 28px;
+  height: 28px;
+  box-shadow: 0 0 0 7px rgba(244, 63, 94, 0.26), 0 0 18px #f43f5e;
+}
+.flPinCore {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+.miniicon.map {
+  background: linear-gradient(145deg, #38bdf8 0%, #2563eb 54%, #1e1b4b 100%) !important;
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.62),
+    inset 0 -3px 5px rgba(15, 23, 42, 0.42),
+    0 9px 20px -4px rgba(37, 99, 235, 0.5),
+    0 2px 5px rgba(15, 23, 42, 0.2);
+}
+
 /* Clean Keyboard Focus Neon Ring */
 :focus-visible {
   outline: 2px solid var(--neon-glow);
