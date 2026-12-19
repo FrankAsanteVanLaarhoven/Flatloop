@@ -1154,6 +1154,67 @@ export function renderRent(flat, whenText) {
     '" placeholder="e.g. BH124-STUDENTFM" maxlength="80" /></label>' +
     '<button type="submit" class="primary wide">Save rent reminder schedule</button>' +
     '</form>' +
+    (() => {
+      const list = r?.instalments || []
+      const totalScheduled = list.reduce((a, x) => a + (x.amountPence || 0), 0)
+      const totalPaid = list.filter((x) => x.status === 'paid').reduce((a, x) => a + (x.amountPence || 0), 0)
+      return (
+        '<div class="divider"></div>' +
+        '<div class="hubCard">' +
+        '<div class="hubCardHead"><div><span class="hubBadge">Contract Instalment Schedule</span><h4>All Payment Dates (' +
+        list.length +
+        ')</h4><p class="hubSub">Scheduled total: <b>' +
+        fmt(totalScheduled) +
+        '</b> • Paid: <b>' +
+        fmt(totalPaid) +
+        '</b> • Remaining: <b>' +
+        fmt(Math.max(0, totalScheduled - totalPaid)) +
+        '</b></p></div></div>' +
+        (list.length
+          ? '<div class="hubRows">' +
+            list
+              .map(
+                (inst) =>
+                  '<div class="hubRowCard">' +
+                  '<div class="hubRowMeta"><strong>' +
+                  escapeHtml(inst.chargeDate) +
+                  ' • ' +
+                  fmt(inst.amountPence) +
+                  '</strong><small>' +
+                  (inst.status === 'paid' ? 'Paid' : 'Scheduled due') +
+                  (inst.note ? ' • ' + escapeHtml(inst.note) : '') +
+                  '</small></div>' +
+                  '<div class="hubRowBtns">' +
+                  '<button type="button" class="' +
+                  (inst.status === 'paid' ? 'primary' : 'soft') +
+                  '" data-do="rentToggleInstalment" data-val="' +
+                  escapeHtml(inst.id) +
+                  '">' +
+                  icon(inst.status === 'paid' ? 'CheckSquare' : 'Square', 15) +
+                  (inst.status === 'paid' ? ' Paid' : ' Mark Paid') +
+                  '</button>' +
+                  '<button type="button" class="iconBtn" data-do="rentDeleteInstalment" data-val="' +
+                  escapeHtml(inst.id) +
+                  '" aria-label="Delete instalment">' +
+                  icon('Trash2', 15) +
+                  '</button>' +
+                  '</div></div>',
+              )
+              .join('') +
+            '</div>'
+          : '<p class="muted">No instalment rows added yet.</p>') +
+        '<form id="addInstalmentForm" style="margin-top:12px">' +
+        '<div class="pair">' +
+        '<label>Charge date<input name="chargeDate" placeholder="e.g. 02/05/2027" required maxlength="24" /></label>' +
+        '<label>Amount (£)<input name="amount" inputmode="decimal" placeholder="e.g. 608.36" required /></label>' +
+        '</div>' +
+        '<label>Note (optional)<input name="note" placeholder="e.g. Monthly instalment / Deposit" maxlength="120" /></label>' +
+        '<button type="submit" class="soft wide">' +
+        icon('Plus', 15) +
+        ' Add Payment Instalment</button>' +
+        '</form></div>'
+      )
+    })() +
     (r?.payments?.length
       ? '<div class="divider"></div><h3>Logged rent payments</h3>' +
         r.payments
@@ -1352,22 +1413,50 @@ export function renderVaultAndCompliance(flat, whenText) {
 }
 
 export function renderBuildingSettings(flat, me) {
+  const tp = flat.tenantProfile || {}
+  const rooms = flat.buildingRooms || []
+  const meObj = (flat.people || []).find((p) => p.id === me)
   return (
-    '<p class="muted">Configure your building, floor/cluster, studio or flat unit, billing model (All-Inclusive vs Private Separate + Water), and tenancy dates.</p>' +
+    '<p class="muted">Manage your real tenant profile, landlord &amp; property management details, portal access, billing mode, and building room directory. Every field is editable and saved on-device.</p>' +
+    (tp.portalUrl
+      ? '<div class="hubCard"><div class="hubCardHead"><div><span class="hubBadge">Active Tenancy Portal</span><h4>' +
+        escapeHtml(flat.providerName || 'Property Management') +
+        '</h4><p class="hubSub">' +
+        escapeHtml(tp.agentAddress || flat.building || '') +
+        '</p></div>' +
+        '<button type="button" class="primary" data-do="web" data-val="' +
+        escapeHtml(tp.portalUrl) +
+        '">' +
+        icon('ExternalLink', 15) +
+        ' Open Portal</button></div></div>'
+      : '') +
     '<form id="buildingForm">' +
+    '<h3>Tenant &amp; Contract Holder</h3>' +
+    '<label>Your full name<input name="tenantName" value="' +
+    escapeHtml(tp.tenantName || meObj?.name || '') +
+    '" maxlength="64" required /></label>' +
+    '<div class="pair">' +
+    '<label>Email address<input name="tenantEmail" type="email" value="' +
+    escapeHtml(tp.tenantEmail || '') +
+    '" placeholder="you@university.ac.uk" maxlength="96" /></label>' +
+    '<label>Mobile phone (optional)<input name="tenantPhone" type="tel" value="' +
+    escapeHtml(tp.tenantPhone || '') +
+    '" placeholder="+44..." maxlength="32" /></label>' +
+    '</div>' +
+    '<div class="divider"></div><h3>Residence &amp; Billing Mode</h3>' +
     '<label>Residence group name<input name="name" value="' +
     escapeHtml(flat.name || '') +
     '" maxlength="50" required /></label>' +
     '<div class="pair">' +
-    '<label>Building name<input name="building" value="' +
+    '<label>Building address<input name="building" value="' +
     escapeHtml(flat.building || '') +
-    '" placeholder="e.g. Burgess House • St James’ Blvd" maxlength="64" /></label>' +
+    '" placeholder="e.g. Burgess House, 93-105 St James’ Blvd, Newcastle" maxlength="80" /></label>' +
     '<label>Room / Flat unit<input name="flatUnit" value="' +
     escapeHtml(flat.flatUnit || '') +
     '" placeholder="e.g. Room BH_124" maxlength="32" /></label>' +
     '</div>' +
     '<div class="pair">' +
-    '<label>Floor & Cluster<input name="cluster" value="' +
+    '<label>Floor &amp; Cluster<input name="cluster" value="' +
     escapeHtml(flat.cluster || '') +
     '" placeholder="e.g. Floor 1, Cluster 1 • Premium Studio" maxlength="48" /></label>' +
     '<label>UK Postcode<input name="postcode" value="' +
@@ -1377,12 +1466,27 @@ export function renderBuildingSettings(flat, me) {
     '<label>Your room label<input name="room" value="' +
     escapeHtml(flat.rooms?.[me] || '') +
     '" placeholder="e.g. Room BH_124 • Premium Studio" maxlength="40" /></label>' +
-    '<label>Landlord / Property Management Team<input name="providerName" value="' +
+    '<div class="divider"></div><h3>Landlord &amp; Property Management</h3>' +
+    '<label>Landlord name<input name="landlordName" value="' +
+    escapeHtml(tp.landlordName || '') +
+    '" placeholder="Landlord named on AST" maxlength="96" /></label>' +
+    '<label>Letting Agent / Management Team<input name="providerName" value="' +
     escapeHtml(flat.providerName || '') +
-    '" placeholder="e.g. Student Facility Management Ltd (StudentFM)" maxlength="64" /></label>' +
+    '" placeholder="e.g. Student Facility Management Ltd (StudentFM)" maxlength="80" /></label>' +
+    '<label>Agent registered address<input name="agentAddress" value="' +
+    escapeHtml(tp.agentAddress || '') +
+    '" placeholder="e.g. 5-7 Mill Fold, Mill Fold Way, Ripponden, West Yorks HX6 4DJ" maxlength="160" /></label>' +
+    '<div class="pair">' +
+    '<label>Tenancy Portal URL<input name="portalUrl" type="url" value="' +
+    escapeHtml(tp.portalUrl || '') +
+    '" placeholder="https://..." maxlength="180" /></label>' +
+    '<label>Guarantor / payment basis<input name="guarantorStatus" value="' +
+    escapeHtml(tp.guarantorStatus || 'UK-resident guarantor (monthly instalments)') +
+    '" maxlength="64" /></label>' +
+    '</div>' +
     '<label class="toggle"><input type="checkbox" name="billsIncluded" ' +
     (flat.billsIncluded ? 'checked' : '') +
-    ' /><span>All-inclusive rent (electricity, gas, water & internet included — hide separate utility split clutter)</span></label>' +
+    ' /><span>All-inclusive rent (electricity, gas, water &amp; internet included — focus on council tax, deposit &amp; maintenance)</span></label>' +
     '<div class="pair">' +
     '<label>Tenancy start<input type="date" name="tenancyStart" value="' +
     escapeHtml(flat.tenancyStart || '') +
@@ -1391,8 +1495,46 @@ export function renderBuildingSettings(flat, me) {
     escapeHtml(flat.tenancyEnd || '') +
     '" /></label>' +
     '</div>' +
-    '<button type="submit" class="primary wide">Save residence configuration</button>' +
-    '</form>'
+    '<button type="submit" class="primary wide">Save tenancy &amp; profile details</button>' +
+    '</form>' +
+    '<div class="divider"></div>' +
+    '<div class="hubCard"><h4>Building Room &amp; Cluster Directory (' +
+    rooms.length +
+    ' units)</h4><p class="hubSub">Track studios and flats in your building (e.g. Burgess House Floors 1–3) for neighbour chats and shared-space coordination, or add units as needed.</p>' +
+    (rooms.length
+      ? '<div class="hubRows" style="max-height:220px;overflow:auto">' +
+        rooms
+          .map(
+            (rm) =>
+              '<div class="hubRowCard">' +
+              '<div class="hubRowMeta"><strong>' +
+              escapeHtml(rm.code) +
+              (flat.flatUnit && flat.flatUnit.includes(rm.code) ? ' (Your Studio)' : '') +
+              '</strong><small>' +
+              escapeHtml([rm.floor, rm.cluster, rm.type].filter(Boolean).join(' • ')) +
+              '</small></div>' +
+              '<button type="button" class="iconBtn" data-do="deleteRoom" data-val="' +
+              escapeHtml(rm.id || rm.code) +
+              '" aria-label="Remove room">' +
+              icon('Trash2', 14) +
+              '</button></div>',
+          )
+          .join('') +
+        '</div>'
+      : '<p class="muted">No rooms listed yet.</p>') +
+    '<form id="addRoomForm" style="margin-top:12px">' +
+    '<div class="pair">' +
+    '<label>Room code<input name="code" placeholder="e.g. BH_128" required maxlength="24" /></label>' +
+    '<label>Floor<input name="floor" placeholder="e.g. Floor 1" maxlength="24" /></label>' +
+    '</div>' +
+    '<div class="pair">' +
+    '<label>Cluster<input name="cluster" placeholder="e.g. Cluster 1" maxlength="24" /></label>' +
+    '<label>Room type<input name="type" placeholder="e.g. Premium Studio" maxlength="36" /></label>' +
+    '</div>' +
+    '<button type="submit" class="soft wide">' +
+    icon('Plus', 15) +
+    ' Add Room / Unit</button>' +
+    '</form></div>'
   )
 }
 
@@ -1555,20 +1697,29 @@ export function renderBillScannerAndDocs(flat, me, whenText, scanned = {}, mode 
                   escapeHtml(d.title) +
                   '</b><small>' +
                   escapeHtml(
-                    d.category.replace('_', ' ').toUpperCase() +
+                    (d.verified === false ? 'ACTION NEEDED • ' : 'VERIFIED • ') +
+                      d.category.replace('_', ' ').toUpperCase() +
                       ' • ' +
                       (d.target || 'Vault') +
-                      ' • ' +
-                      whenText(d.at) +
                       (d.amountPence ? ' • ' + fmt(d.amountPence) : ''),
                   ) +
                   '</small>' +
+                  (d.notes ? '<small>' + escapeHtml(d.notes) + '</small>' : '') +
                   (d.photo ? '<img class="preview" style="max-height:110px;margin-top:6px" alt="' + escapeHtml(d.title) + '" src="' + d.photo + '" />' : '') +
                   '</span>' +
                   '<div class="choreActions">' +
-                  '<span class="pill">' +
-                  escapeHtml((d.sha256 || '').slice(0, 7)) +
-                  '</span>' +
+                  '<button type="button" class="ib" data-do="docToggleVerified" data-val="' +
+                  d.id +
+                  '" aria-label="Toggle verified status" title="' +
+                  (d.verified === false ? 'Mark verified / received' : 'Mark pending') +
+                  '">' +
+                  icon(d.verified === false ? 'Square' : 'CheckSquare', 16) +
+                  '</button>' +
+                  '<button type="button" class="ib" data-do="docEdit" data-val="' +
+                  d.id +
+                  '" aria-label="Edit or attach file" title="Edit details or attach scan">' +
+                  icon('SlidersHorizontal', 15) +
+                  '</button>' +
                   '<button type="button" class="ib" data-do="docDelete" data-val="' +
                   d.id +
                   '" aria-label="Delete document">' +
@@ -1578,6 +1729,55 @@ export function renderBillScannerAndDocs(flat, me, whenText, scanned = {}, mode 
               )
               .join('')
           : '<p class="muted">No submission documents stored yet.</p>'))
+  )
+}
+
+export function renderDocumentEditor(doc, pendingPhoto = '') {
+  return (
+    '<form id="docEditForm">' +
+    '<input type="hidden" name="docId" value="' +
+    escapeHtml(doc.id) +
+    '" />' +
+    '<label>Document title<input name="title" value="' +
+    escapeHtml(doc.title || '') +
+    '" maxlength="90" required /></label>' +
+    '<div class="pair">' +
+    '<label>Category<select name="category">' +
+    [
+      ['contract', 'Tenancy Contract'],
+      ['council_tax', 'Council Tax Exemption'],
+      ['deposit', 'Deposit / Inventory'],
+      ['invoice', 'Original Bill / Invoice'],
+      ['id_student', 'Student Enrolment / ID'],
+      ['evidence', 'Inspection / Evidence'],
+      ['submission', 'Statutory / Other Document'],
+    ]
+      .map(([k, l]) => '<option value="' + k + '" ' + (doc.category === k ? 'selected' : '') + '>' + l + '</option>')
+      .join('') +
+    '</select></label>' +
+    '<label>Recipient / Authority<input name="target" value="' +
+    escapeHtml(doc.target || '') +
+    '" maxlength="64" /></label>' +
+    '</div>' +
+    '<label>Notes / Reference / Clause details<textarea name="notes" rows="3" maxlength="300">' +
+    escapeHtml(doc.notes || '') +
+    '</textarea></label>' +
+    '<label class="toggle"><input type="checkbox" name="verified" ' +
+    (doc.verified !== false ? 'checked' : '') +
+    ' /><span>Received / verified &amp; vaulted</span></label>' +
+    (pendingPhoto || doc.photo
+      ? '<img class="preview" alt="' + escapeHtml(doc.title) + '" src="' + (pendingPhoto || doc.photo) + '" />'
+      : '') +
+    '<div class="pair">' +
+    '<button type="button" class="soft" data-do="openDocScanner" data-val="doc">' +
+    icon('Camera', 15) +
+    ' Attach via Live Camera</button>' +
+    '<button type="button" class="soft" data-do="pickDocUpload">' +
+    icon('Upload', 15) +
+    ' Upload File / PDF</button>' +
+    '</div>' +
+    '<button type="submit" class="primary wide">Save Document Changes</button>' +
+    '</form>'
   )
 }
 

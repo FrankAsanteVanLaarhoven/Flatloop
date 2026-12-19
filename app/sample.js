@@ -1,6 +1,53 @@
 import { home, join, act, routes } from '../shared/core.mjs'
 import { propertyProviders, providerEmergencyProfiles } from '../shared/uk_housing.mjs'
 import { analyzeContract } from '../shared/contracts.mjs'
+import { personalProfile } from './personal.default.js'
+
+const BURGESS_HOUSE_ROOMS = [
+  ['BH_102', 'Floor 1', 'Cluster 1', 'Premium Studio'],
+  ['BH_112', 'Floor 1', 'Cluster 1', 'Premium Studio'],
+  ['BH_114', 'Floor 1', 'Cluster 1', 'Deluxe Studio'],
+  ['BH_119', 'Floor 1', 'Cluster 1', 'Premium Studio'],
+  ['BH_121', 'Floor 1', 'Cluster 1', 'Premium Studio'],
+  ['BH_123', 'Floor 1', 'Cluster 1', 'Premium Studio'],
+  ['BH_124', 'Floor 1', 'Cluster 1', 'Premium Studio'],
+  ['BH_126', 'Floor 1', 'Cluster 1', 'Premium Studio'],
+  ['BH_203', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_205', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_208', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_210', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_214', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_218', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_220', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_221', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_223', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_224', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_225', 'Floor 2', 'Cluster 1', 'Premium Studio'],
+  ['BH_304', 'Floor 3', 'Cluster 1', 'Deluxe Studio'],
+  ['BH_306', 'Floor 3', 'Cluster 1', 'Premium Studio'],
+  ['BH_315', 'Floor 3', 'Cluster 1', 'Premium Studio'],
+].map(([code, floor, cluster, type]) => ({ id: 'rm_' + code, code, floor, cluster, type }))
+
+const STUDENTFM_INSTALMENTS = [
+  ['02/05/2026', 60836, 'due', 'Month 1 • Rolling £140/wk (£608.36/mo)'],
+  ['02/06/2026', 60836, 'due', 'Month 2 • All-inclusive utilities'],
+  ['02/07/2026', 60836, 'due', 'Month 3 • All-inclusive utilities'],
+  ['02/08/2026', 60836, 'due', 'Month 4 • All-inclusive utilities'],
+  ['02/09/2026', 60836, 'due', 'Month 5 • All-inclusive utilities'],
+  ['02/10/2026', 60836, 'due', 'Month 6 • All-inclusive utilities'],
+  ['02/11/2026', 60836, 'due', 'Month 7 • All-inclusive utilities'],
+  ['02/12/2026', 60836, 'due', 'Month 8 • All-inclusive utilities'],
+  ['02/01/2027', 60836, 'due', 'Month 9 • All-inclusive utilities'],
+  ['02/02/2027', 60836, 'due', 'Month 10 • All-inclusive utilities'],
+  ['02/03/2027', 60836, 'due', 'Month 11 • All-inclusive utilities'],
+  ['02/04/2027', 62804, 'due', 'Month 12 • Final balancing instalment (£7,320.00 total)'],
+].map(([chargeDate, amountPence, status, note], idx) => ({
+  id: 'inst_' + (idx + 1),
+  chargeDate,
+  amountPence,
+  status,
+  note,
+}))
 function sample() {
   let t = {
       id: 'a',
@@ -256,6 +303,28 @@ function sample() {
     },
     l(200),
   )
+  act(
+    o,
+    'a',
+    {
+      op: 'rent',
+      action: 'setInstalments',
+      instalments: STUDENTFM_INSTALMENTS,
+    },
+    l(199),
+  )
+  act(
+    o,
+    'a',
+    {
+      op: 'building',
+      agentAddress: '5-7 Mill Fold, Mill Fold Way, Ripponden, West Yorks HX6 4DJ',
+      portalUrl: 'https://studentfm-burgesshouse.concurrent.co.uk/tenancy',
+      guarantorStatus: 'UK-resident guarantor (monthly instalments)',
+      buildingRooms: BURGESS_HOUSE_ROOMS,
+    },
+    l(198),
+  )
   act(o, 'a', { op: 'emergency', ...providerEmergencyProfiles[0] }, l(195))
   act(
     o,
@@ -430,19 +499,116 @@ function sample() {
     },
     l(154),
   )
-  act(
-    o,
-    'a',
+  const statutoryDocs = [
     {
-      op: 'document',
-      title: 'Burgess House Signed AST (Room BH_124)',
+      title: 'Assured Shorthold Tenancy Agreement (Room BH_124 • 24 Pages)',
       category: 'contract',
-      target: 'StudentFM / Personal Archive',
-      fileName: 'Burgess-House-BH124-AST.pdf',
-      notes: 'Rolling monthly £608.36 • £500 MyDeposits Custodial',
+      target: 'Student Facility Management Ltd (Concurrent)',
+      fileName: 'Burgess-House-BH124-AST-2026-2027.pdf',
+      amountPence: 732000,
+      verified: true,
+      notes: 'Issued 29/04/2026 • Term 02/05/2026–02/05/2027 • £140/wk (£608.36/mo x11 + £628.04) • All-inclusive utilities (Cl. 3.2/4.1).',
     },
-    l(152),
-  )
+    {
+      title: 'Tenancy Deposit Receipt (£500.00 Paid 20 Apr 2026)',
+      category: 'deposit',
+      target: 'MyDeposits Custodial',
+      fileName: 'Deposit-Payment-Receipt-500GBP.pdf',
+      amountPence: 50000,
+      verified: true,
+      notes: 'Clause 17.1–17.2 • Protected with MyDeposits Custodial within 30 calendar days of receipt.',
+    },
+    {
+      title: 'MyDeposits Prescribed Information & Tenant’s Guide',
+      category: 'deposit',
+      target: 'MyDeposits Custodial (Clause 24.2.3–24.2.4)',
+      fileName: 'MyDeposits-Prescribed-Info-and-Guide.pdf',
+      verified: true,
+      notes: 'Required within 30 days of deposit receipt; keep for end-of-tenancy refund or ADR dispute.',
+    },
+    {
+      title: 'University Student Status & Council Tax Class N Exemption Certificate',
+      category: 'council_tax',
+      target: 'Newcastle City Council & StudentFM (Clause 4.8)',
+      fileName: 'Student-Council-Tax-Exemption-ClassN.pdf',
+      verified: false,
+      notes: 'ACTION REQUIRED: Produce to StudentFM within 7 days of 02/05/2026 and renew annually (Clause 4.8).',
+    },
+    {
+      title: '24-Hour Check-In Inventory & Condition Report (Room BH_124)',
+      category: 'deposit',
+      target: 'StudentFM Operations Manager (Clause 6.1)',
+      fileName: 'BH124-CheckIn-Inventory-24h.pdf',
+      verified: false,
+      notes: 'Check, amend with timestamped photos/video, and return within 24 hours of key collection.',
+    },
+    {
+      title: 'Energy Performance Certificate (EPC) — Burgess House',
+      category: 'submission',
+      target: 'Statutory Tenancy Pack (Clause 24.2.1)',
+      fileName: 'Burgess-House-EPC.pdf',
+      verified: true,
+      notes: 'Acknowledged under Clause 24.2.1 of the signed AST.',
+    },
+    {
+      title: 'UK Government “How to Rent” Booklet',
+      category: 'submission',
+      target: 'Statutory Tenancy Pack (Clause 24.2.2)',
+      fileName: 'How-to-Rent-England.pdf',
+      verified: true,
+      notes: 'Acknowledged under Clause 24.2.2 of the signed AST.',
+    },
+    {
+      title: 'Gas Safety Certificate / Non-Applicable Confirmation',
+      category: 'submission',
+      target: 'Statutory Tenancy Pack (Clause 24.2.5)',
+      fileName: 'Burgess-House-Gas-Safety-Confirm.pdf',
+      verified: true,
+      notes: 'Acknowledged under Clause 24.2.5 of the signed AST.',
+    },
+  ]
+  for (let idx = 0; idx < statutoryDocs.length; idx++) {
+    act(o, 'a', { op: 'document', ...statutoryDocs[idx] }, l(152 - idx))
+  }
+  if (personalProfile) {
+    act(
+      o,
+      'a',
+      {
+        op: 'building',
+        name: personalProfile.residenceName || 'Burgess House • Room BH_124',
+        building: personalProfile.building,
+        flatUnit: personalProfile.flatUnit,
+        cluster: personalProfile.cluster,
+        postcode: personalProfile.postcode,
+        room: personalProfile.roomLabel,
+        providerName: personalProfile.providerName,
+        billsIncluded: true,
+        tenancyStart: personalProfile.tenancyStart,
+        tenancyEnd: personalProfile.tenancyEnd,
+        tenantName: personalProfile.tenantName,
+        tenantEmail: personalProfile.tenantEmail,
+        tenantPhone: personalProfile.tenantPhone,
+        landlordName: personalProfile.landlordName,
+        agentAddress: personalProfile.agentAddress,
+        portalUrl: personalProfile.portalUrl,
+        guarantorStatus: personalProfile.guarantorStatus,
+      },
+      l(140),
+    )
+    if (personalProfile.fullContractText) {
+      const fullParsed = analyzeContract(personalProfile.fullContractText, {
+        title: personalProfile.contractTitle || 'Burgess House AST — Room BH_124 (2026–2027)',
+        provider: personalProfile.providerName,
+        source: 'Signed 24-Page AST (Concurrent • StudentFM)',
+      })
+      o.contracts = []
+      act(o, 'a', { op: 'contract', ...fullParsed }, l(139))
+    }
+    if (personalProfile.emergencyDesk) {
+      act(o, 'a', { op: 'emergency', ...personalProfile.emergencyDesk }, l(138))
+    }
+  }
   for (let g of o.threads)
     g.kind === 'bill'
       ? (g.seen.a = 2)

@@ -71,6 +71,7 @@ import {
   renderVaultAndCompliance,
   renderBuildingSettings,
   renderBillScannerAndDocs,
+  renderDocumentEditor,
   renderTodoEditor,
 } from './hub.js'
 import {
@@ -395,7 +396,7 @@ const callMgr = createCallManager({
     '<div class="warning">' +
     icon('TriangleAlert', 18) +
     '<span>Immediate danger in the UK? Call <a href="tel:999">999</a>. For a suspected gas leak in Great Britain call <a href="tel:0800111999">0800 111 999</a> from a safe place. Don’t wait for a chat reply.</span></div>',
-  demoTag = () => (demo ? button('demo', 'Switch', 'demo') : ''),
+  demoTag = () => (demo && !PERSONAL_BUILD ? button('demo', 'Switch', 'demo') : ''),
   brand = () => '<div class="brand">' + mark + 'Flatloop</div>'
 function toast(t) {
   ;(dialog.open ? dialog : document.body).appendChild(select('#toast'))
@@ -1238,7 +1239,7 @@ function profile() {
     row('voice', 'AudioLines', 'Active voice assistant', 'Kokoro-82M neural human voice') +
     row('emergency', 'Siren', 'Emergency & lockout desk', flat.emergencyDesk?.name || 'Configure provider call lines') +
     row('openCallsHub', 'Video', 'Wi-Fi calls & phone contacts', 'In-app audio/video calling & PiP walkthroughs') +
-    row('building', 'Building2', 'Residence, cluster & billing mode', [flat.building, flat.flatUnit, flat.postcode].filter(Boolean).join(' • ') || 'Set address & rooms') +
+    row('building', 'Building2', 'My tenancy, landlord & room directory', [flat.building, flat.flatUnit, flat.postcode].filter(Boolean).join(' • ') || 'Edit personal & tenancy details') +
     row('flat', 'UsersRound', 'Manage residence members', 'Residents and room-sharing invites') +
     row('contacts', 'ContactRound', 'Property management contacts', 'Stored on this device') +
     row('notifications', 'BellRing', 'Notifications') +
@@ -2293,6 +2294,33 @@ async function action(intent, value) {
       await command({ op: 'document', action: 'delete', docId: value })
       toast('Document removed from /documents')
       modal('/documents Vault', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'docs'), 'billScanner')
+      break
+    case 'docToggleVerified':
+      await command({ op: 'document', action: 'toggleVerified', docId: value })
+      toast('Document verification status updated')
+      modal('/documents Vault', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'docs'), 'billScanner')
+      break
+    case 'docEdit': {
+      const targetDoc = (flat.documents || []).find((d) => d.id === value)
+      if (!targetDoc) break
+      billScanState.editingDocId = targetDoc.id
+      modal('Edit Document', renderDocumentEditor(targetDoc, billScanState.docPhoto || ''), 'docEdit')
+      break
+    }
+    case 'rentToggleInstalment':
+      await command({ op: 'rent', action: 'toggleInstalment', instalmentId: value })
+      toast('Instalment payment status updated')
+      modal('Rent & Payment Reminders', renderRent(flat, whenText), 'rent')
+      break
+    case 'rentDeleteInstalment':
+      await command({ op: 'rent', action: 'deleteInstalment', instalmentId: value })
+      toast('Instalment removed')
+      modal('Rent & Payment Reminders', renderRent(flat, whenText), 'rent')
+      break
+    case 'deleteRoom':
+      await command({ op: 'building', action: 'deleteRoom', roomId: value })
+      toast('Room removed from directory')
+      modal('My Tenancy, Landlord & Room Directory', renderBuildingSettings(flat, me), 'building')
       break
     case 'todoToggle':
       await command({ op: 'todo', action: 'toggle', todoId: value })
@@ -3774,9 +3802,60 @@ async function handleForm(element) {
         billsIncluded: !!fields.billsIncluded,
         tenancyStart: fields.tenancyStart,
         tenancyEnd: fields.tenancyEnd,
+        tenantName: fields.tenantName,
+        tenantEmail: fields.tenantEmail,
+        tenantPhone: fields.tenantPhone,
+        landlordName: fields.landlordName,
+        agentAddress: fields.agentAddress,
+        portalUrl: fields.portalUrl,
+        guarantorStatus: fields.guarantorStatus,
       })
-      closeModal()
-      toast('Residence & billing mode updated')
+      modal('My Tenancy, Landlord & Room Directory', renderBuildingSettings(flat, me), 'building')
+      toast('Tenancy & profile details saved')
+      break
+    }
+    case 'addRoomForm': {
+      await command({
+        op: 'building',
+        action: 'addRoom',
+        code: fields.code,
+        floor: fields.floor,
+        cluster: fields.cluster,
+        type: fields.type,
+      })
+      modal('My Tenancy, Landlord & Room Directory', renderBuildingSettings(flat, me), 'building')
+      toast('Added room ' + fields.code + ' to directory')
+      break
+    }
+    case 'addInstalmentForm': {
+      await command({
+        op: 'rent',
+        action: 'addInstalment',
+        chargeDate: fields.chargeDate,
+        amount: fields.amount,
+        note: fields.note,
+      })
+      modal('Rent & Payment Reminders', renderRent(flat, whenText), 'rent')
+      toast('Payment instalment added')
+      break
+    }
+    case 'docEditForm': {
+      await command({
+        op: 'document',
+        action: 'update',
+        docId: fields.docId,
+        title: fields.title,
+        category: fields.category,
+        target: fields.target,
+        notes: fields.notes,
+        verified: !!fields.verified,
+        fileName: billScanState.docFileName || undefined,
+        sha256: billScanState.docSha256 || undefined,
+        photo: billScanState.docPhoto || undefined,
+      })
+      billScanState = {}
+      modal('/documents Vault', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'docs'), 'billScanner')
+      toast('Document updated & vaulted')
       break
     }
     case 'addContactForm': {
@@ -3986,8 +4065,14 @@ select('#docPicker')?.addEventListener('change', (t) =>
     billScanState.docFileName = file.name
     billScanState.docTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 80)
     billScanState.docPhoto = file.type.startsWith('image/') ? await photoData(file) : ''
-    modal('/documents Vault', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'docs'), 'billScanner')
-    toast('Document ready to vault (' + file.name + ')')
+    const editing = billScanState.editingDocId && (flat.documents || []).find((d) => d.id === billScanState.editingDocId)
+    if (editing) {
+      modal('Edit Document', renderDocumentEditor(editing, billScanState.docPhoto || ''), 'docEdit')
+      toast('Scan attached — tap Save Document Changes')
+    } else {
+      modal('/documents Vault', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'docs'), 'billScanner')
+      toast('Document ready to vault (' + file.name + ')')
+    }
   }),
 )
 select('#videoPicker')?.addEventListener('change', (t) =>

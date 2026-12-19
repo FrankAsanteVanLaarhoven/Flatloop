@@ -21,3 +21,4 @@ ios/**/xcuserdata/
 ios/**/DerivedData/
 .cache/
 .ruff_cache/
+app/personal.local.js

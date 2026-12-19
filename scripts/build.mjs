@@ -1,7 +1,9 @@
 import { build } from 'esbuild'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 const read = (f) => readFileSync('app/' + f, 'utf8')
 const site = process.env.API_ORIGIN || ''
+const personalMode = process.env.PERSONAL_BUILD === '1' && existsSync('app/personal.local.js')
 if (site && (new URL(site).origin !== site || !site.startsWith('https://')))
   throw Error('API_ORIGIN must be a bare HTTPS origin.')
 mkdirSync('public', { recursive: true })
@@ -11,6 +13,14 @@ for (const file of ['reply.html', 'reply.js', 'call.html', 'call-guest.js', 'ind
   writeFileSync('public/' + file, read(file))
 for (const bin of ['apple-touch-icon.png', 'icon-512.png'])
   writeFileSync('public/' + bin, readFileSync('app/' + bin))
+const personalPlugin = {
+  name: 'flatloop-personal-profile',
+  setup(b) {
+    b.onResolve({ filter: /personal\.default\.js$/ }, () => ({
+      path: personalMode ? resolve('app/personal.local.js') : resolve('app/personal.default.js'),
+    }))
+  },
+}
 for (const standalone of [false, true]) {
   const code = (
     await build({
@@ -21,7 +31,12 @@ for (const standalone of [false, true]) {
       write: false,
       minify: true,
       legalComments: 'inline',
-      define: { BUILD_SERVER: JSON.stringify(standalone ? '' : site), STANDALONE: String(standalone) },
+      plugins: [personalPlugin],
+      define: {
+        BUILD_SERVER: JSON.stringify(standalone ? '' : site),
+        STANDALONE: String(standalone),
+        PERSONAL_BUILD: String(personalMode),
+      },
     })
   ).outputFiles[0].text
   if (!standalone) writeFileSync('public/app.js', code)

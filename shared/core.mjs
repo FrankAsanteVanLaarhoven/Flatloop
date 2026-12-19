@@ -392,15 +392,68 @@ function act(flatIdData, actorId, command, now = Date.now(), channel = 'app') {
     return
   }
   if (command.op === 'building') {
+    if (command.action === 'addRoom') {
+      flatIdData.buildingRooms = flatIdData.buildingRooms || []
+      const code = clean(command.code, 24)
+      flatIdData.buildingRooms.push({
+        id: uid(),
+        code,
+        floor: clean(command.floor || 'Floor 1', 24, false),
+        cluster: clean(command.cluster || 'Cluster 1', 24, false),
+        type: clean(command.type || 'Premium Studio', 36, false),
+      })
+      flatIdData.buildingRooms = flatIdData.buildingRooms.slice(0, 120)
+      flatIdData.rev++
+      return code
+    }
+    if (command.action === 'deleteRoom') {
+      flatIdData.buildingRooms = (flatIdData.buildingRooms || []).filter(
+        (r) => r.id !== command.roomId && r.code !== command.roomId,
+      )
+      flatIdData.rev++
+      return command.roomId
+    }
     if (command.name) flatIdData.name = clean(command.name, 50)
-    if (command.building !== undefined) flatIdData.building = clean(command.building, 64, false)
+    if (command.building !== undefined) flatIdData.building = clean(command.building, 80, false)
     if (command.flatUnit !== undefined) flatIdData.flatUnit = clean(command.flatUnit, 32, false)
     if (command.cluster !== undefined) flatIdData.cluster = clean(command.cluster, 48, false)
     if (command.postcode !== undefined) flatIdData.postcode = clean(command.postcode, 16, false).toUpperCase()
-    if (command.providerName !== undefined) flatIdData.providerName = clean(command.providerName, 64, false)
+    if (command.providerName !== undefined) flatIdData.providerName = clean(command.providerName, 80, false)
     if (command.billsIncluded !== undefined) flatIdData.billsIncluded = !!command.billsIncluded
     if (command.tenancyStart !== undefined) flatIdData.tenancyStart = clean(command.tenancyStart, 20, false)
     if (command.tenancyEnd !== undefined) flatIdData.tenancyEnd = clean(command.tenancyEnd, 20, false)
+    if (command.tenantName && command.tenantName.trim()) {
+      member.name = clean(command.tenantName, 64)
+    }
+    if (
+      command.tenantEmail !== undefined ||
+      command.tenantPhone !== undefined ||
+      command.landlordName !== undefined ||
+      command.agentAddress !== undefined ||
+      command.portalUrl !== undefined ||
+      command.guarantorStatus !== undefined ||
+      command.tenantName !== undefined
+    ) {
+      const prevP = flatIdData.tenantProfile || {}
+      flatIdData.tenantProfile = {
+        tenantName: clean(command.tenantName ?? prevP.tenantName ?? member.name, 64, false),
+        tenantEmail: clean(command.tenantEmail ?? prevP.tenantEmail ?? '', 96, false),
+        tenantPhone: clean(command.tenantPhone ?? prevP.tenantPhone ?? '', 32, false),
+        landlordName: clean(command.landlordName ?? prevP.landlordName ?? '', 96, false),
+        agentAddress: clean(command.agentAddress ?? prevP.agentAddress ?? '', 160, false),
+        portalUrl: clean(command.portalUrl ?? prevP.portalUrl ?? '', 180, false),
+        guarantorStatus: clean(command.guarantorStatus ?? prevP.guarantorStatus ?? 'UK-resident guarantor (monthly)', 64, false),
+      }
+    }
+    if (Array.isArray(command.buildingRooms)) {
+      flatIdData.buildingRooms = command.buildingRooms.slice(0, 120).map((r) => ({
+        id: r.id || uid(),
+        code: clean(r.code, 24),
+        floor: clean(r.floor || 'Floor 1', 24, false),
+        cluster: clean(r.cluster || 'Cluster 1', 24, false),
+        type: clean(r.type || 'Studio', 36, false),
+      }))
+    }
     if (command.room !== undefined) {
       flatIdData.rooms = flatIdData.rooms || {}
       let target = command.person && flatIdData.people.some((p) => p.id === command.person) ? command.person : actorId
@@ -517,7 +570,58 @@ function act(flatIdData, actorId, command, now = Date.now(), channel = 'app') {
     return 'deposit'
   }
   if (command.op === 'rent') {
-    let prev = flatIdData.rent || { payments: [] }
+    let prev = flatIdData.rent || { payments: [], instalments: [] }
+    if (command.action === 'setInstalments' && Array.isArray(command.instalments)) {
+      prev.instalments = command.instalments.slice(0, 36).map((item) => ({
+        id: item.id || uid(),
+        chargeDate: clean(item.chargeDate, 24),
+        amountPence: Number(item.amountPence || pence(String(item.amount || '0'))),
+        status: item.status === 'paid' ? 'paid' : 'due',
+        paidAt: item.paidAt || null,
+        note: clean(item.note || '', 120, false),
+      }))
+      flatIdData.rent = prev
+      flatIdData.rev++
+      return 'rent'
+    }
+    if (command.action === 'addInstalment') {
+      prev.instalments = prev.instalments || []
+      const amt = pence(String(command.amount || '0'))
+      check(amt > 0, 'Enter an instalment amount above £0.00.')
+      const item = {
+        id: uid(),
+        chargeDate: clean(command.chargeDate, 24),
+        amountPence: amt,
+        status: command.status === 'paid' ? 'paid' : 'due',
+        paidAt: command.status === 'paid' ? now : null,
+        note: clean(command.note || '', 120, false),
+      }
+      prev.instalments.push(item)
+      flatIdData.rent = prev
+      flatIdData.rev++
+      return item.id
+    }
+    if (command.action === 'toggleInstalment') {
+      const item = (prev.instalments || []).find((x) => x.id === command.instalmentId)
+      check(item, 'Instalment not found.')
+      item.status = item.status === 'paid' ? 'due' : 'paid'
+      item.paidAt = item.status === 'paid' ? now : null
+      if (item.status === 'paid') {
+        prev.payments = [
+          { id: uid(), at: now, actor: actorId, name: member.name, amount: item.amountPence, note: 'Instalment ' + item.chargeDate },
+          ...(prev.payments || []),
+        ].slice(0, 36)
+      }
+      flatIdData.rent = prev
+      flatIdData.rev++
+      return item.id
+    }
+    if (command.action === 'deleteInstalment') {
+      prev.instalments = (prev.instalments || []).filter((x) => x.id !== command.instalmentId)
+      flatIdData.rent = prev
+      flatIdData.rev++
+      return command.instalmentId
+    }
     if (command.action === 'markPaid') {
       check(prev.amount > 0, 'Configure a rent schedule first.')
       let pay = {
@@ -881,6 +985,29 @@ function act(flatIdData, actorId, command, now = Date.now(), channel = 'app') {
       flatIdData.rev++
       return command.docId
     }
+    if (action === 'toggleVerified') {
+      let item = flatIdData.documents.find((d) => d.id === command.docId)
+      check(item, 'Document not found.')
+      item.verified = !item.verified
+      item.updatedAt = now
+      flatIdData.rev++
+      return item.id
+    }
+    if (action === 'update') {
+      let item = flatIdData.documents.find((d) => d.id === command.docId)
+      check(item, 'Document not found.')
+      if (command.title !== undefined) item.title = clean(command.title, 90)
+      if (command.category !== undefined) item.category = clean(command.category || 'submission', 32)
+      if (command.target !== undefined) item.target = clean(command.target || 'Council / Landlord', 64, false)
+      if (command.notes !== undefined) item.notes = clean(command.notes || '', 300, false)
+      if (command.fileName) item.fileName = clean(command.fileName, 96, false)
+      if (command.sha256) item.sha256 = clean(command.sha256, 64)
+      if (command.verified !== undefined) item.verified = !!command.verified
+      if (command.photo) Object.assign(item, imageFields(command.photo))
+      item.updatedAt = now
+      flatIdData.rev++
+      return item.id
+    }
     let doc = {
       id: uid(),
       title: clean(command.title, 90),
@@ -891,6 +1018,7 @@ function act(flatIdData, actorId, command, now = Date.now(), channel = 'app') {
       amountPence: Number(command.amountPence || 0),
       dueDate: clean(command.dueDate || '', 24, false),
       notes: clean(command.notes || '', 300, false),
+      verified: command.verified !== undefined ? !!command.verified : true,
       sha256: clean(command.sha256 || hash(actorId + ':' + now + ':' + command.title), 64),
       ...imageFields(command.photo),
       actor: actorId,
