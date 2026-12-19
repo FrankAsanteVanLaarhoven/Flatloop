@@ -201,9 +201,19 @@ def run():
             page.screenshot(path=str(SHOTS / "desktop-1440-notifications-emails.png"))
             page.locator('dialog [data-do="close"]').click()
 
-            # Floating Instant Click-to-Talk 3D Neon Orb
+            # Floating Instant Click-to-Talk 3D Neon Orb & Hands-Off Specialist Bot Autopilot
             page.locator("#instantTalkFab:visible").click()
+            page.get_by_text("Live Specialist Task Bots").first.wait_for()
             page.get_by_text("Wake Phone & Instant Hands-Free").first.wait_for()
+            page.locator('#voicePromptForm input[name="utterance"]').fill(
+                "Add task to check boiler pressure tomorrow and open 3D maps to find nearby shops"
+            )
+            page.locator('#voicePromptForm button[type="submit"]').click()
+            page.get_by_text("3D Globe Satellite").first.wait_for()
+            page.locator("#copilotHudBar:visible").wait_for()
+            page.wait_for_timeout(500)
+            page.screenshot(path=str(SHOTS / "desktop-1440-copilot-autopilot.png"))
+            page.locator('#copilotHudBar [data-do="copilotDismiss"]').click()
             page.locator('dialog [data-do="close"]').click()
             page.close()
 

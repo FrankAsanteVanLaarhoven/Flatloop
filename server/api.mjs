@@ -7,6 +7,7 @@ import { campus } from './oidc.mjs'
 import { providers, suggest, signature } from './channels.mjs'
 import { createCallHub } from './calls.mjs'
 import { createLocationHub } from './locations.mjs'
+import { agentProviderName, converseWithAgent } from './agent.mjs'
 import { check, hash, threadFor, view } from '../shared/core.mjs'
 export function service(path, env, channels = providers(env)) {
   const e = { ...env, PUBLIC_ORIGIN: env.PUBLIC_ORIGIN || 'http://127.0.0.1:4040' }
@@ -113,6 +114,7 @@ export function service(path, env, channels = providers(env)) {
       sms: channels.sms,
       dev: channels.dev,
       model: channels.model,
+      agent: agentProviderName(e),
       tts: !!channels.tts,
       oidc: sso.enabled,
       wa: channels.wa,
@@ -215,6 +217,18 @@ export function service(path, env, channels = providers(env)) {
   app.post('/api/suggest', throttle(8), async (q, r) => {
     check(q.body.consent === true, 'Review the data sharing prompt first.')
     r.json(await suggest(q.body.note, e))
+  })
+  app.post('/api/agent/converse', throttle(30), async (q, r) => {
+    r.json(
+      await converseWithAgent(
+        {
+          utterance: q.body.utterance,
+          history: q.body.history,
+          context: q.body.context,
+        },
+        e,
+      ),
+    )
   })
   app.post('/api/voice/speak', throttle(20), async (q, r) => {
     check(channels.tts, 'Self-hosted neural TTS not configured.')

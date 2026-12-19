@@ -861,3 +861,34 @@ test('38. Live location beacons, shareable /meet/:token meetup finder, and multi
   assert.equal(alertRes.results.length, 2)
   assert.equal(alertRes.results[0].to, 'uni@example.ac.uk')
 })
+
+test('39. Conversational agent endpoint reports active provider and falls back cleanly when no LLM key is set', async (t) => {
+  const { app, db } = service(':memory:', { LOCAL_OTP: '1' })
+  const srv = app.listen(0, '127.0.0.1')
+  await new Promise((r) => srv.once('listening', r))
+  t.after(() => {
+    srv.close()
+    db.close()
+  })
+  const base = 'http://127.0.0.1:' + srv.address().port
+  const cfg = await (await fetch(base + '/api/config')).json()
+  assert.equal(cfg.agent, 'local')
+
+  const tok = db.identify('email', 'botuser@example.org', 'Alex', null).token
+  const auth = { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }
+
+  const res = await (
+    await fetch(base + '/api/agent/converse', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({
+        utterance: 'Open 3D maps and find nearby supermarkets',
+        history: [],
+        context: { residence: { name: 'Burgess House' } },
+      }),
+    })
+  ).json()
+  assert.equal(res.mode, 'local')
+  assert.equal(res.provider, 'local')
+  assert.equal(res.plan, null)
+})

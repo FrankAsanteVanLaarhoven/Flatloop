@@ -84,6 +84,14 @@ import {
   formatDuration,
 } from './maps3d.js'
 import {
+  SPECIALIST_BOTS,
+  copilotState,
+  setCopilotListener,
+  stopCopilotRun,
+  clearCopilotBanner,
+  executeCopilotConversation,
+} from './bots.js'
+import {
   renderThemeStudio,
   renderVoiceHud,
   renderEmergencyAndTriage,
@@ -465,6 +473,9 @@ function modal(t, e, sheetKey = '') {
     '<div id="error" class="warning" role="alert" hidden></div></div>'
   wasOpen || dialog.showModal()
   dialog.scrollTop = 0
+  if (select('#copilotHudBar') && !select('#copilotHudBar').hidden) {
+    dialog.prepend(select('#copilotHudBar'))
+  }
   pulseSpatialTransition(wasOpen ? 0.5 : 0.95)
   if (sheetKey !== 'maps') destroySpatialMap()
   if (sheetKey === 'voice') {
@@ -507,6 +518,7 @@ function closeModal() {
   activeSheet = ''
   dialog.open && dialog.close()
   select('#toast') && document.body.appendChild(select('#toast'))
+  select('#copilotHudBar') && document.body.appendChild(select('#copilotHudBar'))
   panel.innerHTML = ''
   previousFocus?.focus?.({
     preventScroll: true,
@@ -1155,6 +1167,14 @@ function hubRows() {
       'dispute',
     ) +
     row(
+      'voice',
+      'Cpu',
+      'Autonomous bots & voice copilot',
+      '6 specialist bots (GeoBot, FinanceBot, LegalBot, OpsBot, CommsBot, ConciergeBot)',
+      'voice',
+      'contract',
+    ) +
+    row(
       'openCallsHub',
       'Video',
       'Wi-Fi calls, live PiP & phone contacts',
@@ -1431,15 +1451,236 @@ function renderMapsInPlace() {
 function openInstantTalk(inlineCmd = '') {
   if (!flat) return
   playWakeChime()
-  modal('Flatloop Voice', renderVoiceHud(config), 'voice')
+  modal('Flatloop Copilot & Bots', renderVoiceHud(config), 'voice')
   if (inlineCmd) {
-    working(() => runVoiceCommand(inlineCmd))
+    working(() => runVoiceCommand(inlineCmd, true))
     return
   }
   startListening(
-    (heard) => working(() => runVoiceCommand(heard)),
+    (heard) => working(() => runVoiceCommand(heard, true)),
     (err) => toast(err),
   )
+}
+function renderCopilotBar() {
+  const bar = select('#copilotHudBar')
+  if (!bar) return
+  const show = !!flat && (copilotState.running || (!!copilotState.currentStepText && activeSheet !== 'voice'))
+  bar.hidden = !show
+  if (!show) {
+    if (bar.parentElement !== document.body) document.body.appendChild(bar)
+    bar.innerHTML = ''
+    return
+  }
+  const host = dialog.open ? dialog : document.body
+  if (bar.parentElement !== host) {
+    if (host === dialog) dialog.prepend(bar)
+    else document.body.appendChild(bar)
+  }
+  bar.classList.toggle('running', !!copilotState.running)
+  bar.innerHTML =
+    '<div class="copilotBarMain">' +
+    '<span class="copilotBotPill">' +
+    icon('Cpu', 13) +
+    ' ' +
+    escapeHtml(copilotState.activeBot) +
+    (copilotState.running ? ' • LIVE' : ' • READY') +
+    '</span>' +
+    '<span class="copilotStepTxt">' +
+    escapeHtml(copilotState.currentStepText || copilotState.lastReply) +
+    '</span>' +
+    '</div>' +
+    '<div class="copilotBarActions">' +
+    '<button type="button" class="chipBtn active" data-do="copilotReplyVoice" aria-label="Reply by voice">' +
+    icon('Mic', 13) +
+    ' Talk</button>' +
+    '<button type="button" class="chipBtn subtle" data-do="voice" aria-label="Open Copilot HUD">HUD</button>' +
+    (copilotState.running
+      ? '<button type="button" class="dangerBtn" style="min-height:30px;padding:4px 10px;font-size:12px" data-do="copilotStop">Stop</button>'
+      : '<button type="button" class="chipBtn subtle" data-do="copilotDismiss" aria-label="Dismiss bot bar">✕</button>') +
+    '</div>'
+}
+async function executeCopilotTool(tool, args = {}) {
+  switch (tool) {
+    case 'navigate_tab': {
+      const targetTab = args.tab || 'Chats'
+      if (dialog.open) closeModal()
+      tab = targetTab
+      query = ''
+      filterName = 'All'
+      copilotState.memory.lastTab = targetTab
+      pulseSpatialTransition(0.8)
+      render()
+      select('.sidebody') && (select('.sidebody').scrollTop = 0)
+      break
+    }
+    case 'open_sheet': {
+      const sheet = args.sheet || 'voice'
+      copilotState.memory.lastSheet = sheet
+      await action(sheet, args.val || '')
+      break
+    }
+    case 'set_theme': {
+      const cur = getThemeState()
+      applyTheme({
+        ...cur,
+        ...(args.mode ? { mode: args.mode } : {}),
+        ...(args.accent ? { accent: args.accent } : {}),
+      })
+      render()
+      break
+    }
+    case 'set_typography': {
+      const cur = getThemeState()
+      applyTheme({
+        ...cur,
+        ...(args.fontSize ? { fontSize: args.fontSize } : {}),
+        ...(typeof args.boldText === 'boolean' ? { boldText: args.boldText } : {}),
+      })
+      render()
+      break
+    }
+    case 'create_todo': {
+      await command({
+        op: 'todo',
+        action: 'add',
+        title: args.title || 'Follow-up task',
+        due: Date.now() + 86400000,
+        priority: 'normal',
+      })
+      break
+    }
+    case 'complete_todo': {
+      if (args.todoId) await command({ op: 'todo', action: 'toggle', todoId: args.todoId })
+      break
+    }
+    case 'complete_chore': {
+      if (args.choreId) await command({ op: 'chore', action: 'complete', choreId: args.choreId })
+      break
+    }
+    case 'rotate_chores': {
+      await command({ op: 'chore', action: 'rebalance' })
+      break
+    }
+    case 'log_rent_paid': {
+      await command({ op: 'rent', action: 'markPaid', note: 'Logged autonomously by FinanceBot' })
+      break
+    }
+    case 'open_bill_split': {
+      caseForm('bill', { ...(args.parsed || {}), via: 'FinanceBot' })
+      break
+    }
+    case 'open_repair': {
+      caseForm('repair', { ...(args.parsed || {}), via: 'OpsBot' })
+      break
+    }
+    case 'open_maps': {
+      copilotState.memory.lastSheet = 'maps'
+      if (args.style && args.style !== 'orbit') setMapStyleMode(args.style)
+      renderMapsInPlace()
+      if (args.style === 'orbit') flyToSpaceOrbit()
+      if (args.category) await loadNearbyCategory(args.category)
+      break
+    }
+    case 'search_map': {
+      if (args.query) await searchPlaces(args.query)
+      break
+    }
+    case 'navigate_map': {
+      const dest = mapState.selectedPlace || mapState.pois?.[0]
+      if (dest) {
+        await calculateRoute(dest, args.mode || 'foot')
+        if (args.speak && mapState.route) {
+          const spoken = `Route to ${mapState.route.destName}: ${formatDuration(mapState.route.durationS)}, ${formatDistance(mapState.route.distanceM)}. ${mapState.route.steps.slice(0, 3).join('. ')}`
+          await speakText(spoken, { server, token, config })
+        }
+      }
+      break
+    }
+    case 'open_street_view': {
+      await openStreetViewAt(mapState.selectedPlace || mapState.myPos || mapState.center)
+      break
+    }
+    case 'share_live_location': {
+      mapState.shareDuration = Number(args.duration) || 60
+      await action('mapStartShare', '')
+      break
+    }
+    case 'stop_live_location': {
+      await action('mapStopShare', '')
+      break
+    }
+    case 'create_meetup': {
+      const sel = mapState.selectedPlace || mapState.myPos || mapState.center
+      const myName = person(me)?.name || 'Resident'
+      let created = null
+      if (server && token && !demo) {
+        try {
+          created = await api('locations/meetup', {
+            homeId: flat.id,
+            name: myName,
+            title: args.title || 'Flatloop Meetup',
+            lat: sel.lat,
+            lng: sel.lng,
+            address: sel.address || sel.name || '',
+            when: 'Now',
+          })
+        } catch {}
+      }
+      if (!created) {
+        const osmUrl = `https://www.openstreetmap.org/?mlat=${sel.lat.toFixed(5)}&mlon=${sel.lng.toFixed(5)}#map=17/${sel.lat.toFixed(5)}/${sel.lng.toFixed(5)}`
+        created = {
+          id: 'meet_' + uid().slice(0, 8),
+          title: args.title || 'Flatloop Meetup',
+          when: 'Now',
+          address: sel.address || sel.name || '',
+          lat: sel.lat,
+          lng: sel.lng,
+          shareUrl: osmUrl,
+          guestPins: [],
+        }
+      }
+      mapState.meetups = [created, ...mapState.meetups.filter((m) => m.id !== created.id)]
+      const g = group()
+      if (g) {
+        await command({
+          op: 'post',
+          thread: g.id,
+          text: `📍 GeoBot Meetup: ${created.title} • Live Tracker: ${created.shareUrl}`,
+        })
+      }
+      if (activeSheet === 'maps' && dialog.open) renderMapsInPlace()
+      break
+    }
+    case 'start_wifi_call': {
+      await action('startWifiCall', `${args.mode || 'walkthrough'}|${args.peerName || 'Resident'}||${args.targetId || ''}`)
+      break
+    }
+    case 'send_email_alert': {
+      if (getExtraAlertEmails().length) {
+        await action('alertSendEmails', '')
+      }
+      break
+    }
+    case 'trigger_task_alert': {
+      await action('alertTestNow', '0')
+      break
+    }
+    case 'read_contract_summary': {
+      await action('contractReadToggle', '')
+      break
+    }
+    case 'export_dossier': {
+      exportTenancyDossier(flat)
+      break
+    }
+    case 'post_flat_chat': {
+      const g = group()
+      if (g && args.text) {
+        await command({ op: 'post', thread: g.id, text: args.text })
+      }
+      break
+    }
+  }
 }
 function render() {
   if (!flat) return
@@ -3061,14 +3302,39 @@ async function action(intent, value) {
         stopSpeaking()
       } else {
         startListening(
-          (heard) => working(() => runVoiceCommand(heard)),
+          (heard) => working(() => runVoiceCommand(heard, true)),
           (err) => toast(err),
         )
       }
       break
     case 'voiceHandsFree':
       voiceState.handsFree = !voiceState.handsFree
-      if (activeSheet === 'voice') modal('Loop Voice • Active HUD', renderVoiceHud(config), 'voice')
+      copilotState.continuousMode = voiceState.handsFree
+      if (activeSheet === 'voice') modal('Flatloop Copilot & Bots', renderVoiceHud(config), 'voice')
+      break
+    case 'copilotAutoScreen':
+      copilotState.autoShowScreen = !copilotState.autoShowScreen
+      if (activeSheet === 'voice') modal('Flatloop Copilot & Bots', renderVoiceHud(config), 'voice')
+      break
+    case 'runSpecialistBot': {
+      const bot = SPECIALIST_BOTS.find((b) => b.id === value)
+      if (bot) await runVoiceCommand(bot.mission, false)
+      break
+    }
+    case 'copilotStop':
+      stopCopilotRun()
+      stopVoiceAll()
+      toast('Autopilot stopped')
+      break
+    case 'copilotDismiss':
+      clearCopilotBanner()
+      break
+    case 'copilotReplyVoice':
+      playWakeChime()
+      startListening(
+        (heard) => working(() => runVoiceCommand(heard, true)),
+        (err) => toast(err),
+      )
       break
     case 'voiceMute':
       voiceState.muted = !voiceState.muted
@@ -4498,54 +4764,47 @@ async function working(t) {
     }
   }
 }
-async function runVoiceCommand(utterance) {
-  await processVoiceTurn(utterance, {
-    flat,
-    me,
-    person,
-    group,
-    command,
-    server,
-    token,
-    config,
-    actions: {
-      setThemeMode: (mode) => {
-        const cur = getThemeState()
-        applyTheme({ mode, accent: cur.accent })
-        render()
+async function runVoiceCommand(utterance, fromVoice = false) {
+  await executeCopilotConversation(
+    utterance,
+    {
+      flat,
+      me,
+      person,
+      group,
+      command,
+      api,
+      server,
+      token,
+      config,
+      executeTool: executeCopilotTool,
+      isVoiceModalOpen: () => activeSheet === 'voice' && dialog.open,
+      minimizeVoiceModal: () => {
+        if (activeSheet === 'voice' && dialog.open) {
+          unmountVoiceOrb3D()
+          activeSheet = ''
+          dialog.close()
+          panel.innerHTML = ''
+        }
       },
-      setThemeAccent: (hex) => {
-        const cur = getThemeState()
-        applyTheme({ ...cur, accent: hex })
-        render()
-      },
-      setFontSize: (fontSize) => {
-        const cur = getThemeState()
-        applyTheme({ ...cur, fontSize })
-        render()
-      },
-      setBoldText: (boldText) => {
-        const cur = getThemeState()
-        applyTheme({ ...cur, boldText })
-        render()
-      },
-      openPrefilledCase: (kind, parsed) => {
-        caseForm(kind, { ...parsed, via: 'Loop Voice' })
-      },
-      openMaps: (mode) => {
-        renderMapsInPlace()
-        if (mode === 'shops' || mode === 'transport') loadNearbyCategory(mode)
-        else if (mode === 'street') openStreetViewAt(mapState.selectedPlace || mapState.center)
-      },
-      openNotifications: () => {
-        notifications()
+      resumeHandsFreeListen: () => {
+        if (!flat) return
+        startListening(
+          (heard) => working(() => runVoiceCommand(heard, true)),
+          () => {},
+        )
       },
     },
-  })
+    { fromVoice },
+  )
   if (activeSheet === 'voice' && dialog.open) {
-    modal('Flatloop Voice', renderVoiceHud(config), 'voice')
+    modal('Flatloop Copilot & Bots', renderVoiceHud(config), 'voice')
   }
 }
+setCopilotListener(() => {
+  syncTalkFab()
+  renderCopilotBar()
+})
 setVoiceListener(() => {
   syncTalkFab()
   if (activeSheet === 'voice' && dialog.open) {
@@ -4576,6 +4835,7 @@ dialog.addEventListener('close', () => {
   }
   activeSheet = ''
   select('#toast') && document.body.appendChild(select('#toast'))
+  select('#copilotHudBar') && document.body.appendChild(select('#copilotHudBar'))
 })
 document.addEventListener('click', (t) => {
   let e = t.target.closest('[data-do]')
@@ -4801,7 +5061,7 @@ onDeepLink((url) => {
   } else if (s.includes('maps')) {
     renderMapsInPlace()
   } else if (s.includes('todo')) {
-    tab = 'Alerts'
+    tab = 'To do'
     render()
   }
 })

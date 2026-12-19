@@ -21,6 +21,7 @@ import { icon } from './art.js'
 import { escapeHtml } from './platform.js'
 import { getThemeState, resolvedScheme, themePresets, fontScaleOptions } from './theme.js'
 import { voiceState, kokoroVoices, speechRecognitionAvailable } from './voice.js'
+import { SPECIALIST_BOTS, copilotState } from './bots.js'
 
 function daysUntil(ts) {
   if (!ts) return null
@@ -151,21 +152,55 @@ export function renderThemeStudio() {
 }
 
 export function renderVoiceHud(config = {}) {
-  const active = ['listening', 'speaking', 'thinking'].includes(voiceState.status)
+  const active = ['listening', 'speaking', 'thinking'].includes(voiceState.status) || copilotState.running
   const srOk = speechRecognitionAvailable()
+  const agentTag =
+    config.agent && config.agent !== 'local'
+      ? config.agent.toUpperCase() + ' LIVE COPILOT'
+      : 'AUTONOMOUS COPILOT READY'
   const engineLabel =
     voiceState.engine === 'kokoro' && voiceState.kokoroReady
-      ? 'KOKORO-82M NEURAL (LOCAL)'
+      ? 'KOKORO-82M NEURAL • ' + agentTag
       : config.tts
-        ? 'SELF-HOSTED NEURAL TTS'
-        : 'HUMAN VOICE READY'
-  const statusText = {
-    standby: 'Ready — tap the orb or enter a command',
-    listening: voiceState.interim ? '“' + voiceState.interim + '”' : 'Listening… speak naturally',
-    thinking: 'Processing your request…',
-    speaking: 'Speaking response… tap orb to pause',
-    loading: voiceState.kokoroProgress || 'Loading Kokoro-82M neural voice…',
-  }[voiceState.status]
+        ? 'NEURAL TTS • ' + agentTag
+        : agentTag
+  const statusText = copilotState.running
+    ? copilotState.currentStepText || `${copilotState.activeBot} executing…`
+    : {
+        standby: 'Ready — speak naturally or ask any bot to do a task',
+        listening: voiceState.interim ? '“' + voiceState.interim + '”' : 'Listening… ask a question or command a bot',
+        thinking: 'Routing to specialist bot…',
+        speaking: 'Speaking response… tap orb to interrupt',
+        loading: voiceState.kokoroProgress || 'Loading Kokoro-82M neural voice…',
+      }[voiceState.status]
+
+  const botCardsHtml =
+    '<div class="cardBlock" style="margin-bottom:12px">' +
+    '<div class="cardTop"><span class="cardTitle">' +
+    icon('Cpu', 16) +
+    ' Live Specialist Task Bots</span><span class="pill">6 Bots Ready</span></div>' +
+    '<small class="muted" style="display:block;margin-bottom:8px">Tap any bot or speak naturally — bots navigate tabs, click through pages, execute tasks, and show you live results hands-off.</small>' +
+    '<div class="botGrid">' +
+    SPECIALIST_BOTS.map(
+      (b) =>
+        '<button type="button" class="botCard' +
+        (copilotState.activeBot === b.id ? ' active' : '') +
+        '" data-do="runSpecialistBot" data-val="' +
+        escapeHtml(b.id) +
+        '">' +
+        '<span class="miniicon ' +
+        escapeHtml(b.tone) +
+        '" style="width:34px;height:34px;border-radius:11px;flex-shrink:0">' +
+        icon(b.icon, 16) +
+        '</span>' +
+        '<span style="min-width:0;text-align:left"><strong style="display:block;font-size:12.5px">' +
+        escapeHtml(b.name) +
+        '</strong><small class="muted" style="display:block;font-size:11px;line-height:1.25">' +
+        escapeHtml(b.role) +
+        '</small></span>' +
+        '</button>',
+    ).join('') +
+    '</div></div>'
 
   return (
     '<div class="voiceStage ' +
@@ -198,6 +233,13 @@ export function renderVoiceHud(config = {}) {
     ' Wake "Hey Flatloop": ' +
     (voiceState.wakeWordEnabled ? 'ON' : 'OFF') +
     '</button>' +
+    '<button type="button" class="chipBtn ' +
+    (copilotState.autoShowScreen ? 'active' : 'subtle') +
+    '" data-do="copilotAutoScreen">' +
+    icon('Sliders', 14) +
+    ' Auto-Drive UI: ' +
+    (copilotState.autoShowScreen ? 'ON' : 'OFF') +
+    '</button>' +
     '<button type="button" class="chipBtn subtle" data-do="voiceMute">' +
     icon(voiceState.muted ? 'VolumeX' : 'Volume2', 14) +
     (voiceState.muted ? ' Muted' : ' Audio ON') +
@@ -227,10 +269,17 @@ export function renderVoiceHud(config = {}) {
               '<div class="voiceTurn ' +
               turn.role +
               '"><b>' +
-              (turn.role === 'user' ? 'You' : 'Flatloop Voice') +
+              (turn.role === 'user' ? 'You' : escapeHtml(turn.bot || 'Flatloop Copilot')) +
               '</b><p>' +
               escapeHtml(turn.text) +
               '</p>' +
+              (turn.steps?.length
+                ? '<div class="pair" style="flex-wrap:wrap;margin-top:6px">' +
+                  turn.steps
+                    .map((st) => '<span class="pill" style="font-size:11px">✓ ' + escapeHtml(st) + '</span>')
+                    .join('') +
+                  '</div>'
+                : '') +
               (turn.cta
                 ? '<div style="margin-top:8px"><button type="button" class="chipBtn" data-do="' +
                   escapeHtml(turn.cta.do) +
@@ -245,16 +294,17 @@ export function renderVoiceHud(config = {}) {
           .join('') +
         '</div>'
       : '') +
+    botCardsHtml +
     '<div class="voiceChips">' +
     [
       'Give me my residence briefing',
-      'Open 3D satellite maps & nearby transport',
+      'Switch to dark mode and open 3D maps to find nearby shops',
+      'Navigate walking to Central Station and read directions',
+      'Audit my tenancy contract and red flags',
+      'Complete my first chore and email a reminder',
       'Share my live location to meet up',
-      'Summarise my tenancy contract and red flags',
+      'Add task to check boiler pressure tomorrow',
       'I am locked out of my flat',
-      'Send email reminders for my due tasks',
-      'When is my next inspection or rent due?',
-      'Switch to dark mode',
     ]
       .map((p) => '<button type="button" data-do="voiceQuick" data-val="' + escapeHtml(p) + '">' + escapeHtml(p) + '</button>')
       .join('') +
