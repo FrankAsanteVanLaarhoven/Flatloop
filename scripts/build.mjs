@@ -7,8 +7,10 @@ if (site && (new URL(site).origin !== site || !site.startsWith('https://')))
 mkdirSync('public', { recursive: true })
 const html = read('index.html'),
   css = read('app.css')
-for (const file of ['reply.html', 'reply.js', 'call.html', 'call-guest.js', 'index.html', 'app.css'])
+for (const file of ['reply.html', 'reply.js', 'call.html', 'call-guest.js', 'index.html', 'app.css', 'manifest.webmanifest'])
   writeFileSync('public/' + file, read(file))
+for (const bin of ['apple-touch-icon.png', 'icon-512.png'])
+  writeFileSync('public/' + bin, readFileSync('app/' + bin))
 for (const standalone of [false, true]) {
   const code = (
     await build({
