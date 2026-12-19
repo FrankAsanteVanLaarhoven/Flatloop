@@ -222,6 +222,9 @@ def run():
             page.screenshot(path=str(SHOTS / "desktop-1440-copilot-autopilot.png"))
             page.locator('#copilotHudBar [data-do="copilotDismiss"]').click()
             page.locator('dialog [data-do="close"]').click()
+            # Confirm OpsBot actually persisted the task into To do (MasterBot verified!)
+            page.locator('[data-do="tab"][data-val="To do"]').click()
+            shown(page, "check boiler pressure tomorrow")
             page.close()
 
             # 2. Tablet 768px Dark Mode

@@ -1553,7 +1553,7 @@ async function executeCopilotTool(tool, args = {}) {
     case 'create_todo': {
       await command({
         op: 'todo',
-        action: 'add',
+        action: 'create',
         title: args.title || 'Follow-up task',
         due: Date.now() + 86400000,
         priority: 'normal',
@@ -1565,7 +1565,7 @@ async function executeCopilotTool(tool, args = {}) {
       break
     }
     case 'complete_chore': {
-      if (args.choreId) await command({ op: 'chore', action: 'complete', choreId: args.choreId })
+      if (args.choreId) await command({ op: 'chore', action: 'complete', choreId: args.choreId, postToChat: true })
       break
     }
     case 'rotate_chores': {
@@ -1677,7 +1677,7 @@ async function executeCopilotTool(tool, args = {}) {
       break
     }
     case 'read_contract_summary': {
-      await action('contractReadToggle', '')
+      await action('contractSpeak', '')
       break
     }
     case 'export_dossier': {

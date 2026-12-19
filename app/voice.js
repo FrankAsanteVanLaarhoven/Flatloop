@@ -46,7 +46,33 @@ function notify() {
   onUpdateCb?.({ ...voiceState })
 }
 
+function nativeVoice() {
+  return typeof window !== 'undefined' ? window.Capacitor?.Plugins?.FlatloopNative || null : null
+}
+let nativeListenersBound = false
+function ensureNativeVoiceListeners() {
+  if (nativeListenersBound) return
+  const p = nativeVoice()
+  if (!p?.addListener) return
+  nativeListenersBound = true
+  try {
+    p.addListener('speechPartial', (ev) => {
+      if (voiceState.status === 'listening' && ev?.text) {
+        voiceState.interim = String(ev.text)
+        notify()
+      }
+    })
+    p.addListener('wakeWordDetected', (ev) => {
+      playWakeChime()
+      wakeCallback?.(String(ev?.inlineCommand || '').trim())
+    })
+  } catch {}
+}
+
 export function stopSpeaking() {
+  try {
+    nativeVoice()?.stopNativeVoice?.().catch?.(() => {})
+  } catch {}
   if (activeAudio) {
     try {
       activeAudio.pause()
@@ -66,6 +92,9 @@ export function stopSpeaking() {
 }
 
 export function stopListening() {
+  try {
+    nativeVoice()?.stopNativeSpeech?.().catch?.(() => {})
+  } catch {}
   if (recognition) {
     try {
       recognition.onend = null
@@ -206,7 +235,15 @@ export async function speakText(text, ctx = {}) {
         return
       }
     }
-    // 3. Instant device human voice fallback
+    // 3. Native iOS AVSpeechSynthesizer (plays clearly even if iPhone ringer switch is muted)
+    const nv = nativeVoice()
+    if (nv?.speakNativeVoice) {
+      await nv.speakNativeVoice({ text })
+      voiceState.status = 'standby'
+      notify()
+      return
+    }
+    // 4. Instant browser human voice fallback
     await speakViaWebSpeech(text)
   } catch {
     voiceState.status = 'standby'
@@ -258,7 +295,10 @@ function speakViaWebSpeech(text) {
 }
 
 export function speechRecognitionAvailable() {
-  return typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition)
+  return (
+    typeof window !== 'undefined' &&
+    !!(window.SpeechRecognition || window.webkitSpeechRecognition || nativeVoice()?.startNativeSpeech)
+  )
 }
 
 export function playWakeChime() {
@@ -288,6 +328,9 @@ export function playWakeChime() {
 export function stopWakeWordListener() {
   voiceState.wakeWordEnabled = false
   voiceState.wakeWordStatus = ''
+  try {
+    nativeVoice()?.stopNativeWakeWord?.().catch?.(() => {})
+  } catch {}
   if (wakeRecognition) {
     try {
       wakeRecognition.onend = null
@@ -300,6 +343,19 @@ export function stopWakeWordListener() {
 
 export function startWakeWordListener(onWake) {
   wakeCallback = onWake
+  const nv = nativeVoice()
+  if (nv?.startNativeWakeWord) {
+    ensureNativeVoiceListeners()
+    voiceState.wakeWordEnabled = true
+    voiceState.wakeWordStatus = 'iPhone on-device listener active for "Hey Flatloop"…'
+    notify()
+    nv.startNativeWakeWord().catch((err) => {
+      voiceState.wakeWordEnabled = false
+      voiceState.wakeWordStatus = err?.message || 'Allow Speech & Microphone permissions in iPhone Settings.'
+      notify()
+    })
+    return true
+  }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition
   if (!SR) {
     voiceState.wakeWordEnabled = false
@@ -374,6 +430,28 @@ export function startListening(onTranscript, onError) {
       wakeRecognition.stop()
     } catch {}
     wakeRecognition = null
+  }
+  const nv = nativeVoice()
+  if (nv?.startNativeSpeech) {
+    ensureNativeVoiceListeners()
+    voiceState.status = 'listening'
+    voiceState.interim = ''
+    notify()
+    nv.startNativeSpeech()
+      .then((res) => {
+        const heard = String(res?.transcript || voiceState.interim || '').trim()
+        voiceState.interim = ''
+        voiceState.status = 'standby'
+        notify()
+        if (heard) onTranscript(heard)
+      })
+      .catch((err) => {
+        voiceState.interim = ''
+        voiceState.status = 'standby'
+        notify()
+        onError?.(err?.message || 'Allow Speech Recognition & Microphone access in iPhone Settings.')
+      })
+    return true
   }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition
   if (!SR) {

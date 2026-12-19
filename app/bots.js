@@ -382,7 +382,21 @@ function planSingleClause(rawClause, ctx) {
     return { bot, reply, steps, endConversation }
   }
 
-  // 5. OpsBot: Emergency/Lockout, To-Do CRUD, Chores, Calendar, Repairs, Group Chat
+  // 5. OpsBot: Explicit Task Creation (runs before generic fault keywords unless life-safety emergency)
+  if (
+    /\b(add task|add to-?do|new task|new to-?do|remind me to)\b/.test(text) &&
+    !/\b(fire|smoke|999|locked out|lockout)\b/.test(text)
+  ) {
+    bot = 'OpsBot'
+    const title = raw.replace(/^.*?\b(?:add task|add to-?do|new task|new to-?do|remind me to)\s*(?:to\s+)?/i, '').trim()
+    if (title) {
+      steps.push({ tool: 'navigate_tab', label: 'Navigating to To-Do tab', args: { tab: 'To do' } })
+      steps.push({ tool: 'create_todo', label: 'Creating task: ' + title, args: { title } })
+      reply = `OpsBot added "${title}" to your To-Do list and scheduled your reminder.`
+      return { bot, reply, steps, endConversation }
+    }
+  }
+  // Emergency/Lockout & Urgent Fault Triage
   if (/\b(locked out|lockout|lost.*key|left.*key|fire|smoke|emergency|999|no hot water|no heating|leak|flood|boiler)\b/.test(text)) {
     bot = 'OpsBot'
     const isLockout = /\b(locked out|lockout|lost.*key|left.*key)\b/.test(text)
@@ -391,16 +405,6 @@ function planSingleClause(rawClause, ctx) {
       ? `OpsBot opened your Emergency & Lockout Desk for ${flat.providerName || 'your residence'}. Your 1-click lockout phone button and fee obligations are highlighted — tap to dial when ready.`
       : 'OpsBot opened Emergency & 1-Click Fault Triage. For immediate life-safety danger, tap Call 999 or log a Priority 1 fault with one tap.'
     return { bot, reply, steps, endConversation }
-  }
-  if (/\b(add task|add to-?do|new task|new to-?do|remind me to)\b/.test(text)) {
-    bot = 'OpsBot'
-    const title = raw.replace(/^.*?\b(?:add task|add to-?do|new task|new to-?do|remind me to)\s*/i, '').trim()
-    if (title) {
-      steps.push({ tool: 'navigate_tab', label: 'Navigating to To-Do tab', args: { tab: 'To do' } })
-      steps.push({ tool: 'create_todo', label: 'Creating task: ' + title, args: { title } })
-      reply = `OpsBot added "${title}" to your To-Do list and scheduled your reminder.`
-      return { bot, reply, steps, endConversation }
-    }
   }
   if (/\b(complete|finish|mark.*done|tick off|check off)\b/.test(text) && /\b(task|to-?do|first one|it|chore)\b/.test(text)) {
     bot = 'OpsBot'

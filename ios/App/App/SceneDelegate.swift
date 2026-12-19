@@ -5,6 +5,7 @@ import LocalAuthentication
 import AVFoundation
 import UserNotifications
 import AppIntents
+import Speech
 
 extension Notification.Name {
     static let flatloopOpenRoute = Notification.Name("uk.flatloop.openRoute")
@@ -156,7 +157,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 // MARK: - Flatloop Native iOS Plugin (Contacts, Face ID, Dual-Camera PiP)
 
 @objc(FlatloopNativePlugin)
-public class FlatloopNativePlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerDelegate {
+public class FlatloopNativePlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerDelegate, AVSpeechSynthesizerDelegate {
     public let identifier = "FlatloopNativePlugin"
     public let jsName = "FlatloopNative"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -165,12 +166,28 @@ public class FlatloopNativePlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerD
         CAPPluginMethod(name: "authenticateFaceID", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openDualCamWalkthrough", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "consumePendingRoute", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startNativeSpeech", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopNativeSpeech", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "speakNativeVoice", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopNativeVoice", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "startNativeWakeWord", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stopNativeWakeWord", returnType: CAPPluginReturnPromise),
     ]
 
     private var pendingContactCall: CAPPluginCall?
     private var routeObserver: NSObjectProtocol?
+    private let speechSynthesizer = AVSpeechSynthesizer()
+    private var pendingSpeakCall: CAPPluginCall?
+    private var audioEngine: AVAudioEngine?
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var pendingSpeechCall: CAPPluginCall?
+    private var latestTranscript: String = ""
+    private var silenceTimer: Timer?
+    private var wakeModeActive: Bool = false
 
     public override func load() {
+        speechSynthesizer.delegate = self
         routeObserver = NotificationCenter.default.addObserver(
             forName: .flatloopOpenRoute,
             object: nil,
@@ -186,6 +203,7 @@ public class FlatloopNativePlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerD
         if let obs = routeObserver {
             NotificationCenter.default.removeObserver(obs)
         }
+        teardownRecognition()
     }
 
     @objc func consumePendingRoute(_ call: CAPPluginCall) {
@@ -211,6 +229,7 @@ public class FlatloopNativePlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerD
             "biometryType": bioType,
             "multiCam": AVCaptureMultiCamSession.isMultiCamSupported,
             "siriAppIntents": true,
+            "nativeSpeech": true,
         ])
     }
 
@@ -293,6 +312,260 @@ public class FlatloopNativePlugin: CAPPlugin, CAPBridgedPlugin, CNContactPickerD
                 }
                 presenter.present(dualVC, animated: true)
             }
+        }
+    }
+
+    // MARK: - Native iOS Speech Recognition (SFSpeechRecognizer) & Human Voice TTS (AVSpeechSynthesizer)
+
+    private func teardownRecognition() {
+        silenceTimer?.invalidate()
+        silenceTimer = nil
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+        if let eng = audioEngine {
+            eng.stop()
+            eng.inputNode.removeTap(onBus: 0)
+        }
+        audioEngine = nil
+    }
+
+    private func finishPendingSpeech() {
+        let heard = latestTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let call = pendingSpeechCall
+        pendingSpeechCall = nil
+        latestTranscript = ""
+        teardownRecognition()
+        call?.resolve(["transcript": heard])
+    }
+
+    private func requestSpeechPermissions(_ completion: @escaping (Bool, String?) -> Void) {
+        SFSpeechRecognizer.requestAuthorization { auth in
+            guard auth == .authorized else {
+                DispatchQueue.main.async {
+                    completion(false, "Allow Speech Recognition for Flatloop in iPhone Settings.")
+                }
+                return
+            }
+            AVAudioSession.sharedInstance().requestRecordPermission { micOk in
+                DispatchQueue.main.async {
+                    if micOk {
+                        completion(true, nil)
+                    } else {
+                        completion(false, "Allow Microphone access for Flatloop in iPhone Settings.")
+                    }
+                }
+            }
+        }
+    }
+
+    @objc func startNativeSpeech(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.wakeModeActive = false
+            self.speechSynthesizer.stopSpeaking(at: .immediate)
+            self.teardownRecognition()
+            self.pendingSpeechCall?.resolve(["transcript": ""])
+            self.pendingSpeechCall = nil
+            self.latestTranscript = ""
+
+            self.requestSpeechPermissions { ok, errMsg in
+                guard ok else {
+                    call.reject(errMsg ?? "Speech permission denied.")
+                    return
+                }
+                guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-GB")) ?? SFSpeechRecognizer(), recognizer.isAvailable else {
+                    call.reject("Speech recognizer is currently unavailable on this iPhone.")
+                    return
+                }
+                do {
+                    let session = AVAudioSession.sharedInstance()
+                    try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers, .allowBluetooth])
+                    try session.setActive(true, options: .notifyOthersOnDeactivation)
+
+                    let engine = AVAudioEngine()
+                    let req = SFSpeechAudioBufferRecognitionRequest()
+                    req.shouldReportPartialResults = true
+                    if recognizer.supportsOnDeviceRecognition {
+                        req.requiresOnDeviceRecognition = true
+                    }
+
+                    let input = engine.inputNode
+                    let fmt = input.outputFormat(forBus: 0)
+                    input.removeTap(onBus: 0)
+                    input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buffer, _ in
+                        req.append(buffer)
+                    }
+
+                    engine.prepare()
+                    try engine.start()
+
+                    self.audioEngine = engine
+                    self.recognitionRequest = req
+                    self.pendingSpeechCall = call
+
+                    self.silenceTimer = Timer.scheduledTimer(withTimeInterval: 9.0, repeats: false) { [weak self] _ in
+                        self?.finishPendingSpeech()
+                    }
+
+                    self.recognitionTask = recognizer.recognitionTask(with: req) { [weak self] result, err in
+                        guard let self = self else { return }
+                        DispatchQueue.main.async {
+                            if let res = result {
+                                let text = res.bestTranscription.formattedString
+                                self.latestTranscript = text
+                                self.notifyListeners("speechPartial", data: ["text": text])
+                                self.silenceTimer?.invalidate()
+                                self.silenceTimer = Timer.scheduledTimer(withTimeInterval: 1.65, repeats: false) { [weak self] _ in
+                                    self?.finishPendingSpeech()
+                                }
+                                if res.isFinal {
+                                    self.finishPendingSpeech()
+                                    return
+                                }
+                            }
+                            if err != nil {
+                                self.finishPendingSpeech()
+                            }
+                        }
+                    }
+                } catch {
+                    self.teardownRecognition()
+                    call.reject("Could not start iPhone microphone: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    @objc func stopNativeSpeech(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.finishPendingSpeech()
+            call.resolve(["ok": true])
+        }
+    }
+
+    @objc func startNativeWakeWord(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.teardownRecognition()
+            self.wakeModeActive = true
+            self.requestSpeechPermissions { ok, errMsg in
+                guard ok else {
+                    self.wakeModeActive = false
+                    call.reject(errMsg ?? "Speech permission denied.")
+                    return
+                }
+                self.launchWakeRecognizer()
+                call.resolve(["ok": true])
+            }
+        }
+    }
+
+    private func launchWakeRecognizer() {
+        guard wakeModeActive, pendingSpeechCall == nil else { return }
+        teardownRecognition()
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-GB")) ?? SFSpeechRecognizer(), recognizer.isAvailable else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .mixWithOthers, .allowBluetooth])
+            try session.setActive(true)
+            let engine = AVAudioEngine()
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.shouldReportPartialResults = true
+            if recognizer.supportsOnDeviceRecognition {
+                req.requiresOnDeviceRecognition = true
+            }
+            let input = engine.inputNode
+            let fmt = input.outputFormat(forBus: 0)
+            input.removeTap(onBus: 0)
+            input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { buffer, _ in
+                req.append(buffer)
+            }
+            engine.prepare()
+            try engine.start()
+            self.audioEngine = engine
+            self.recognitionRequest = req
+
+            self.recognitionTask = recognizer.recognitionTask(with: req) { [weak self] result, err in
+                guard let self = self else { return }
+                DispatchQueue.main.async {
+                    if let text = result?.bestTranscription.formattedString {
+                        let low = text.lowercased()
+                        if let range = low.range(of: "flatloop") ?? low.range(of: "flat loop") {
+                            let trailing = String(text[range.upperBound...]).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+                            self.teardownRecognition()
+                            self.notifyListeners("wakeWordDetected", data: ["inlineCommand": trailing])
+                            return
+                        }
+                    }
+                    if err != nil || (result?.isFinal ?? false) {
+                        self.teardownRecognition()
+                        if self.wakeModeActive && self.pendingSpeechCall == nil {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                self.launchWakeRecognizer()
+                            }
+                        }
+                    }
+                }
+            }
+        } catch {
+            teardownRecognition()
+        }
+    }
+
+    @objc func stopNativeWakeWord(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.wakeModeActive = false
+            if self.pendingSpeechCall == nil {
+                self.teardownRecognition()
+            }
+            call.resolve(["ok": true])
+        }
+    }
+
+    @objc func speakNativeVoice(_ call: CAPPluginCall) {
+        let text = call.getString("text") ?? ""
+        DispatchQueue.main.async {
+            guard !text.isEmpty else {
+                call.resolve(["ok": true])
+                return
+            }
+            self.speechSynthesizer.stopSpeaking(at: .immediate)
+            self.pendingSpeakCall?.resolve(["ok": true])
+            self.pendingSpeakCall = call
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+                try session.setActive(true)
+            } catch {}
+            let utt = AVSpeechUtterance(string: text)
+            let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.lowercased().hasPrefix("en-gb") }
+            let preferred = voices.first(where: { $0.quality == .enhanced || $0.quality == .premium }) ?? voices.first ?? AVSpeechSynthesisVoice(language: "en-GB")
+            utt.voice = preferred
+            utt.rate = AVSpeechUtteranceDefaultSpeechRate * 1.02
+            self.speechSynthesizer.speak(utt)
+        }
+    }
+
+    @objc func stopNativeVoice(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.speechSynthesizer.stopSpeaking(at: .immediate)
+            self.pendingSpeakCall?.resolve(["ok": true])
+            self.pendingSpeakCall = nil
+            call.resolve(["ok": true])
+        }
+    }
+
+    public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async {
+            self.pendingSpeakCall?.resolve(["ok": true])
+            self.pendingSpeakCall = nil
+        }
+    }
+
+    public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async {
+            self.pendingSpeakCall?.resolve(["ok": true])
+            self.pendingSpeakCall = nil
         }
     }
 }
