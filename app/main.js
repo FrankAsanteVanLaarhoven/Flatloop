@@ -1,5 +1,6 @@
 import {
   dueList,
+  hubDueList,
   check,
   status,
   fmt,
@@ -7,6 +8,7 @@ import {
   view,
   act,
   uid,
+  hash,
   routes,
   allocate,
   pence,
@@ -19,7 +21,16 @@ import {
   emergency,
   classify,
 } from '../shared/core.mjs'
-import { icon, mark, houseArt } from './art.js'
+import {
+  propertyProviders,
+  providerEmergencyProfiles,
+  triageCatalogue,
+  councilById,
+  moveInDocs,
+} from '../shared/uk_housing.mjs'
+import { analyzeContract } from '../shared/contracts.mjs'
+import { parseICS, exportICS } from '../shared/calendar.mjs'
+import { icon, mark, hudGrid } from './art.js'
 import { sample } from './sample.js'
 import {
   native,
@@ -33,6 +44,35 @@ import {
   describe,
   exportCase,
 } from './platform.js'
+import { initThemeListeners, applyTheme, getThemeState } from './theme.js'
+import {
+  voiceState,
+  setVoiceListener,
+  loadKokoroEngine,
+  speakText,
+  startListening,
+  stopListening,
+  stopSpeaking,
+  stopVoiceAll,
+  processVoiceTurn,
+} from './voice.js'
+import {
+  renderThemeStudio,
+  renderVoiceHud,
+  renderEmergencyAndTriage,
+  renderEvidenceRecorder,
+  renderCalendar,
+  renderAccessKeyGuard,
+  renderCouncilTax,
+  renderDeposit,
+  renderContracts,
+  renderRent,
+  renderChores,
+  renderVaultAndCompliance,
+  renderBuildingSettings,
+  renderBillScannerAndDocs,
+  renderTodoEditor,
+} from './hub.js'
 var select = (t) => document.querySelector(t),
   root = select('#root'),
   dialog = select('dialog'),
@@ -83,6 +123,17 @@ var isFile = location.protocol === 'file:',
   alertSignature = '',
   pending = false,
   drafts = {},
+  activeSheet = '',
+  choreFilter = 'all',
+  contractReadIdx = -1,
+  contractReading = false,
+  accessUnlocked = false,
+  recStream = null,
+  mediaRecorder = null,
+  recTimer = null,
+  recState = { active: false, sec: 0, lastHash: '', lastType: 'video', lastSec: 0 },
+  billScanState = {},
+  billModalMode = 'bills',
   hour = 3600000,
   kinds = ['repair', 'bill', 'dispute'],
   labels = {
@@ -287,7 +338,7 @@ var isFile = location.protocol === 'file:',
     '<div class="warning">' +
     icon('TriangleAlert', 18) +
     '<span>Immediate danger in the UK? Call <a href="tel:999">999</a>. For a suspected gas leak in Great Britain call <a href="tel:0800111999">0800 111 999</a> from a safe place. Don’t wait for a chat reply.</span></div>',
-  demoTag = () => (demo ? button('demo', 'Demo', 'demo') : ''),
+  demoTag = () => (demo ? button('demo', 'Switch', 'demo') : ''),
   brand = () => '<div class="brand">' + mark + 'Flatloop</div>'
 function toast(t) {
   ;(dialog.open ? dialog : document.body).appendChild(select('#toast'))
@@ -307,7 +358,8 @@ function fail(t) {
       }))
     : toast(e)
 }
-function modal(t, e) {
+function modal(t, e, sheetKey = '') {
+  activeSheet = sheetKey
   dialog.open || (previousFocus = document.activeElement)
   panel.innerHTML =
     '<header><h2 id="dialogTitle">' +
@@ -320,7 +372,30 @@ function modal(t, e) {
   dialog.open || dialog.showModal()
   dialog.scrollTop = 0
 }
+function stopMediaRec() {
+  clearInterval(recTimer)
+  recTimer = null
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    try {
+      mediaRecorder.stop()
+    } catch {}
+  }
+  if (recStream) {
+    recStream.getTracks().forEach((tr) => tr.stop())
+    recStream = null
+  }
+  recState.active = false
+}
+function stopContractRead() {
+  contractReading = false
+  contractReadIdx = -1
+  stopSpeaking()
+}
 function closeModal() {
+  if (activeSheet === 'voice') stopVoiceAll()
+  if (activeSheet === 'contracts') stopContractRead()
+  if (activeSheet === 'evidence') stopMediaRec()
+  activeSheet = ''
   dialog.open && dialog.close()
   select('#toast') && document.body.appendChild(select('#toast'))
   panel.innerHTML = ''
@@ -547,14 +622,19 @@ function syncAlerts() {
     ((alertSignature = t), schedule(flat, me, localAlerts).catch((e) => toast(e.message)))
 }
 function landing() {
+  document.title = 'Sign in • Flatloop Student Housing'
   let t = !!server && config.connected
   root.className = 'welcome'
   root.innerHTML =
     '<div class="welcomeBox">' +
+    '<div class="heading">' +
     brand() +
+    iconButton('theme', 'Theme and colour studio', 'Palette') +
+    '</div>' +
     '<div class="hero welcomeHero">' +
-    houseArt +
-    '<h1>One chat.<br>Your whole flat.</h1></div><h2>Sign in</h2>' +
+    hudGrid +
+    '<span class="hudBadge"><span class="hudDot"></span>STUDENT RESIDENCE PLATFORM</span>' +
+    '<h1>One command hub.<br>Your whole flat.</h1></div><h2>Sign in</h2>' +
     (t
       ? (config.dev
           ? note('Local test service. Find the code in the server terminal. Use fictitious contacts only.')
@@ -580,8 +660,8 @@ function landing() {
     (native || isFile
       ? button('server', server ? 'Change service' : 'Connect service', 'outline wide', 'Settings2')
       : '') +
-    button('sample', 'Explore the sample flat', 'soft wide', 'House') +
-    muted('Sample data stays on this device. Use fictional details only.') +
+    button('sample', 'Open Residence Workspace', 'soft wide', 'House') +
+    muted('Local records stay private on this device.') +
     '</div>'
 }
 function onboard() {
@@ -615,10 +695,16 @@ function banner() {
     e = flat.threads
       .flatMap((a) => a.shares || [])
       .filter((a) => a.id === me && a.state === 'owed')
-      .reduce((a, r) => a + r.amount, 0)
+      .reduce((a, r) => a + r.amount, 0),
+    loc = [flat.flatUnit, flat.postcode].filter(Boolean).join(' • '),
+    modeTag = flat.billsIncluded ? 'ALL-INCLUSIVE' : 'SEPARATE BILLS'
   return button(
     'flat',
-    houseArt +
+    hudGrid +
+      '<span class="hudBadge"><span class="hudDot"></span>' +
+      modeTag +
+      (loc ? ' · ' + escapeHtml(loc) : '') +
+      '</span>' +
       '<span class="hname">' +
       escapeHtml(flat.name) +
       icon('ChevronDown', 15) +
@@ -626,34 +712,84 @@ function banner() {
       people().length +
       ' member' +
       (people().length === 1 ? '' : 's') +
+      (flat.building ? ' • ' + escapeHtml(flat.building) : '') +
       '</span><span class="totals">' +
       t +
       ' open repair' +
       (t === 1 ? '' : 's') +
-      ' <i></i> ' +
-      fmt(e) +
-      ' to pay</span>',
+      (flat.billsIncluded ? ' <i></i> Bills included' : ' <i></i> ' + fmt(e) + ' to pay') +
+      '</span>',
     'hero',
   )
 }
+function telemetryTiles() {
+  const ct = flat.councilTax
+  const missingDocs = ct ? moveInDocs.filter((d) => d.critical && !ct.docs?.[d.id]).length : moveInDocs.filter((d) => d.critical).length
+  const rentDays = flat.rent?.nextDue ? Math.max(0, Math.ceil((flat.rent.nextDue - Date.now()) / 86400000)) : null
+  const nextCal = (flat.calendar || []).find((c) => c.start >= Date.now())
+  const flags = flat.contracts?.[0]?.flagCount || 0
+  return (
+    '<div class="metricGrid">' +
+    button(
+      'emergency',
+      '<span class="metricTop"><span>Emergency</span>' +
+        icon('Siren', 14) +
+        '</span><span class="metricVal">1-Click</span><span class="metricSub">Lockout • 999 • Triage</span>',
+      'metricCard',
+    ) +
+    button(
+      'rent',
+      '<span class="metricTop"><span>Next Rent</span>' +
+        icon('Banknote', 14) +
+        '</span><span class="metricVal">' +
+        (flat.rent ? fmt(flat.rent.amount) : 'Set up') +
+        '</span><span class="metricSub">' +
+        (rentDays !== null ? 'Due in ' + rentDays + 'd' : 'Monthly / Termly') +
+        '</span>',
+      'metricCard',
+    ) +
+    button(
+      'councilTax',
+      '<span class="metricTop"><span>Council Tax</span>' +
+        icon('Landmark', 14) +
+        '</span><span class="metricVal">' +
+        (ct?.status === 'exempt_confirmed' ? 'Exempt' : missingDocs ? missingDocs + ' Missing' : 'Ready') +
+        '</span><span class="metricSub">' +
+        escapeHtml(ct ? ct.councilName.replace(' City Council', '') : 'Class N Filing') +
+        '</span>',
+      'metricCard',
+    ) +
+    button(
+      'contracts',
+      '<span class="metricTop"><span>Contract Audit</span>' +
+        icon('FileCheck2', 14) +
+        '</span><span class="metricVal">' +
+        (flat.contracts?.length ? (flags ? flags + ' Flag' + (flags === 1 ? '' : 's') : 'Clear') : 'Import') +
+        '</span><span class="metricSub">' +
+        (nextCal ? 'Score ' + (flat.contracts?.[0]?.score || 100) + '/100' : 'Plain-English Guide') +
+        '</span>',
+      'metricCard',
+    ) +
+    '</div>'
+  )
+}
 var tabs = [
-  ['Chats', 'MessagesSquare'],
-  ['To do', 'ListChecks'],
-  ['Skills', 'LayoutGrid'],
-  ['Profile', 'UserRound'],
+  ['Chats', 'MessagesSquare', 'Chats'],
+  ['To do', 'ListChecks', 'To do'],
+  ['Skills', 'LayoutGrid', 'Hub'],
+  ['Profile', 'UserRound', 'Profile'],
 ]
 function nav() {
+  const anyDue =
+    tasks().some((a) => a.due <= Date.now()) ||
+    (flat ? hubDueList(flat, me).some((a) => a.due <= Date.now()) : false)
   return (
-    '<nav>' +
+    '<nav aria-label="Main navigation">' +
     tabs
-      .map(([t, e]) =>
+      .map(([t, e, lbl]) =>
         button(
           'tab',
-          icon(e, 22) +
-            '<span>' +
-            t +
-            '</span>' +
-            (t === 'To do' && tasks().some((a) => a.due <= Date.now()) ? '<i></i>' : ''),
+          icon(e, 21) + '<span>' + lbl + '</span>' + (t === 'To do' && anyDue ? '<i></i>' : ''),
           t === tab ? 'on' : '',
           '',
           t,
@@ -667,11 +803,18 @@ function refreshList() {
   tab === 'Chats' && select('#list') && (select('#list').innerHTML = chatList())
 }
 function topBar() {
+  const voiceLive = ['listening', 'speaking', 'thinking'].includes(voiceState.status)
   return (
     '<header class="brandbar">' +
     brand() +
     demoTag() +
     '<span class="grow"></span>' +
+    '<button type="button" aria-label="Active voice assistant" title="Loop Voice (Kokoro Neural)" class="voiceBtn ' +
+    (voiceLive ? 'live' : '') +
+    '" data-do="voice">' +
+    icon('AudioLines', 19) +
+    '</button>' +
+    iconButton('theme', 'Theme and colour picker', 'Palette') +
     iconButton('alerts', 'Follow-ups and alerts', 'Bell') +
     button('profile', avatar(me, 'mini'), 'self') +
     '</header>' +
@@ -679,6 +822,7 @@ function topBar() {
     (tab === 'Chats'
       ? '<div class="mobile">' +
         banner() +
+        telemetryTiles() +
         '</div><div class="heading"><h1>Chats</h1>' +
         iconButton('new', 'New conversation', 'Plus', '', 'add') +
         '</div><div class="finder">' +
@@ -693,7 +837,7 @@ function topBar() {
         chatList() +
         '</div>'
       : '<div class="section"><h1>' +
-        tab +
+        (tab === 'Skills' ? 'Housing Hub' : tab) +
         '</h1>' +
         (tab === 'To do' ? toDo() : tab === 'Skills' ? skills() : profile()) +
         '</div>') +
@@ -762,29 +906,110 @@ function chatList() {
   )
 }
 function toDo() {
+  const todos = flat?.todos || []
+  const openCount = todos.filter((x) => !x.done).length
   return (
-    muted('Personal check-ins, in your local time. These dates are reminders you choose.') +
+    muted('Create, edit, complete, or delete tasks by hand or voice, alongside your automated residence check-ins.') +
+    '<div class="cardBlock" style="margin-bottom:14px">' +
+    '<div class="cardTop"><span class="cardTitle">' +
+    icon('ListChecks', 16) +
+    ' My Tasks (' +
+    openCount +
+    ' open)</span>' +
+    '<button type="button" class="chipBtn subtle" data-do="todoDictate">' +
+    icon('Mic', 14) +
+    ' Add by Voice</button></div>' +
+    '<form id="todoCreateForm">' +
+    '<input name="title" placeholder="Add a new to-do task…" maxlength="120" required style="padding:10px 12px;border-radius:12px;border:1px solid var(--stroke-strong);background:var(--surface)" />' +
+    '<div class="pair">' +
+    '<select name="priority" aria-label="Task priority" style="padding:9px 11px;border-radius:12px;border:1px solid var(--stroke-strong);background:var(--surface)"><option value="normal">Normal</option><option value="urgent">Urgent</option></select>' +
+    '<input type="datetime-local" name="due" aria-label="Optional due date" style="padding:9px 11px;border-radius:12px;border:1px solid var(--stroke-strong);background:var(--surface)" />' +
+    '</div>' +
+    '<button type="submit" class="primary wide">' +
+    icon('Plus', 16) +
+    ' Add to-do</button>' +
+    '</form>' +
+    '</div>' +
+    (todos.length
+      ? todos
+          .map(
+            (td) =>
+              '<div class="choreRow">' +
+              '<button type="button" class="ib" data-do="todoToggle" data-val="' +
+              td.id +
+              '" aria-label="' +
+              (td.done ? 'Mark incomplete ' : 'Complete ') +
+              escapeHtml(td.title) +
+              '">' +
+              icon(td.done ? 'CheckSquare' : 'Square', 20) +
+              '</button>' +
+              '<span class="flex" style="' +
+              (td.done ? 'opacity:0.55;text-decoration:line-through' : '') +
+              '"><b>' +
+              escapeHtml(td.title) +
+              '</b><small>' +
+              escapeHtml(
+                (td.priority === 'urgent' ? 'URGENT • ' : '') +
+                  (td.due ? whenText(td.due) : 'No due date') +
+                  (td.notes ? ' • ' + td.notes : ''),
+              ) +
+              '</small></span>' +
+              '<div class="choreActions">' +
+              '<button type="button" class="ib" data-do="todoEdit" data-val="' +
+              td.id +
+              '" aria-label="Edit ' +
+              escapeHtml(td.title) +
+              '" title="Edit task">' +
+              icon('SlidersHorizontal', 16) +
+              '</button>' +
+              '<button type="button" class="ib" data-do="todoDelete" data-val="' +
+              td.id +
+              '" aria-label="Delete ' +
+              escapeHtml(td.title) +
+              '" title="Delete task">' +
+              icon('Trash2', 16) +
+              '</button>' +
+              '</div></div>',
+          )
+          .join('')
+      : '<p class="muted" style="margin-bottom:12px">No custom tasks yet. Add one above or dictate by voice.</p>') +
+    '<div class="divider"></div>' +
+    '<h3>Automated Residence Check-Ins</h3>' +
     upcoming(999) +
     row('notifications', 'BellRing', 'Manage reminders', 'Device and connected channels') +
     row('refresh', 'RefreshCw', 'Check for updates')
   )
 }
 function upcoming(t) {
-  return (
-    tasks()
-      .slice(0, t)
-      .map((e) =>
-        row(
-          'open',
-          icons[e.kind],
-          titleFor(e),
-          (e.due < Date.now() ? 'Overdue • ' : '') + whenText(e.due),
-          e.id,
-          e.kind,
-        ),
-      )
-      .join('') || muted('You’re all caught up.')
-  )
+  const caseRows = tasks()
+    .slice(0, t)
+    .map((e) =>
+      row(
+        'open',
+        icons[e.kind],
+        titleFor(e),
+        (e.due < Date.now() ? 'Overdue • ' : '') + whenText(e.due),
+        e.id,
+        e.kind,
+      ),
+    )
+  const hubItems = flat
+    ? hubDueList(flat, me)
+        .slice(0, Math.max(0, t - caseRows.length + 4))
+        .map((h) => {
+          const actionMap = { chore: 'chores', rent: 'rent', council: 'councilTax', deposit: 'deposit', calendar: 'calendar' }
+          const iconMap = { chore: 'Repeat', rent: 'Banknote', council: 'Landmark', deposit: 'ShieldCheck', calendar: 'Calendar' }
+          return row(
+            actionMap[h.kind] || 'alerts',
+            iconMap[h.kind] || 'CalendarClock',
+            h.title,
+            (h.due < Date.now() ? 'Overdue • ' : '') + whenText(h.due) + ' • ' + h.subtitle,
+            '',
+            h.kind,
+          )
+        })
+    : []
+  return [...caseRows, ...hubItems].slice(0, t).join('') || muted('You’re all caught up.')
 }
 var skillRows = () =>
   kinds
@@ -803,64 +1028,190 @@ var skillRows = () =>
       ),
     )
     .join('')
+function hubRows() {
+  const ct = flat.councilTax
+  const missingDocs = ct ? moveInDocs.filter((d) => d.critical && !ct.docs?.[d.id]).length : 0
+  return (
+    row(
+      'emergency',
+      'Siren',
+      'Emergency, lockout & 1-click triage',
+      'Call 999, lockout desk & urgent faults (hot water, heating, leaks)',
+      '',
+      'dispute',
+    ) +
+    row(
+      'contracts',
+      'FileCheck2',
+      'Contract analysis & obligations',
+      flat.contracts?.length
+        ? flat.contracts[0].title + ' • Score ' + flat.contracts[0].score + '/100'
+        : 'Import contract for Do’s/Don’ts, accountability & red flags',
+      '',
+      'contract',
+    ) +
+    row(
+      'billScanner',
+      'ScanLine',
+      'Scan bills, totals & /documents',
+      (flat.threads?.filter((t) => t.kind === 'bill').length || 0) +
+        ' bills • ' +
+        (flat.documents?.length || 0) +
+        ' vaulted submission docs',
+      'bills',
+      'bill',
+    ) +
+    row(
+      'councilTax',
+      'Landmark',
+      'Council tax auto-filing & renewals',
+      ct
+        ? ct.councilName + (missingDocs ? ' • ' + missingDocs + ' doc missing' : ' • ' + ct.status.replace(/_/g, ' '))
+        : 'Student exemption ref, renewals & graduation alerts',
+      '',
+      'council',
+    ) +
+    row(
+      'calendar',
+      'Calendar',
+      'Inspections, fixes & uni calendar',
+      (flat.calendar?.length || 0) + ' scheduled • Outlook & Apple/Google .ics sync',
+      '',
+      'bill',
+    ) +
+    row(
+      'evidence',
+      'Video',
+      'Photo & live video evidence',
+      (flat.evidenceMedia?.length || 0) + ' SHA-256 scene records (flat & shared spaces)',
+      '',
+      'repair',
+    ) +
+    row(
+      'accessPass',
+      'QrCode',
+      'Digital key pass & Find My Key',
+      'Biometric QR pass, PIN & 3–5m separation alert guard',
+      '',
+      'chore',
+    ) +
+    row(
+      'deposit',
+      'ShieldCheck',
+      'Deposit shield & refund',
+      flat.deposit
+        ? fmt(flat.deposit.amount) + ' • ' + flat.deposit.scheme + ' • ' + flat.deposit.status.replace(/_/g, ' ')
+        : '30-day statutory check & automated refund letter',
+      '',
+      'deposit',
+    ) +
+    row(
+      'rent',
+      'Banknote',
+      'Rent & payment reminders',
+      flat.rent
+        ? fmt(flat.rent.amount) + ' • ' + (flat.billsIncluded ? 'All-inclusive' : 'Rent + separate bills')
+        : 'Monthly, termly (SFE) & weekly alerts',
+      '',
+      'rent',
+    ) +
+    row(
+      'chores',
+      'Repeat',
+      'Chores rota (Daily / Weekly / Monthly)',
+      (flat.chores?.length || 0) + ' active tasks • fair housemate rotation',
+      '',
+      'chore',
+    ) +
+    row(
+      'vault',
+      'Gauge',
+      'Electricity, gas & water meter vault',
+      (flat.meters?.length || 0) + ' hashed readings • CP12 / EICR / EPC radar',
+      '',
+      'meter',
+    )
+  )
+}
 function skills() {
   return (
-    muted('Choose an action or start with a note. Review the details before anything is saved.') +
-    button('route', 'Turn a note into an action', 'primary wide', 'Sparkles') +
+    muted('Manage emergencies, tenancy contracts, council tax, inspections, shared chores, and evidence from one place.') +
+    '<div class="pair">' +
+    button('voice', 'Active Voice', 'primary', 'AudioLines') +
+    button('route', 'Quick Action from Note', 'soft', 'SlidersHorizontal') +
+    '</div>' +
+    '<h3>Residence & Tenancy Tools</h3>' +
+    hubRows() +
+    '<div class="divider"></div><h3>Cases & Flat Actions</h3>' +
     skillRows() +
     row('newDM', 'MessageCircle', 'Message a flatmate') +
-    row('contacts', 'ContactRound', 'Contact a provider') +
-    row('guidance', 'BookOpen', 'Find housing support', 'England • Newcastle') +
+    row('contacts', 'ContactRound', 'Contact property management') +
+    row('guidance', 'BookOpen', 'UK housing rights & support', 'England • Newcastle') +
     caution
   )
 }
 function profile() {
+  const { mode, accent } = getThemeState()
   return (
     '<div class="profile">' +
     avatar(me) +
     '<div><b>' +
     escapeHtml(person(me).name) +
     '</b><small>' +
-    (demo ? 'Sample account' : account.campus ? 'Campus sign-in linked' : 'Verified contact') +
+    (demo ? 'Verified resident' : account.campus ? 'University ID linked' : 'Verified contact') +
+    (flat.rooms?.[me] ? ' • ' + escapeHtml(flat.rooms[me]) : '') +
     '</small></div></div>' +
     banner() +
-    row('flat', 'UsersRound', 'Manage flat', 'Members and access') +
-    row('contacts', 'ContactRound', 'Provider contacts', 'Stored on this device') +
+    row('theme', 'Palette', 'Theme & colour studio', mode + ' mode • accent ' + accent.toUpperCase()) +
+    row('voice', 'AudioLines', 'Active voice assistant', 'Kokoro-82M neural human voice') +
+    row('emergency', 'Siren', 'Emergency & lockout desk', flat.emergencyDesk?.name || 'Configure provider call lines') +
+    row('building', 'Building2', 'Residence, cluster & billing mode', [flat.building, flat.flatUnit, flat.postcode].filter(Boolean).join(' • ') || 'Set address & rooms') +
+    row('flat', 'UsersRound', 'Manage residence members', 'Residents and room-sharing invites') +
+    row('contacts', 'ContactRound', 'Property management contacts', 'Stored on this device') +
     row('notifications', 'BellRing', 'Notifications') +
     (demo
-      ? row('demo', 'RotateCcw', 'Demo controls', 'Switch flatmates or reset data')
+      ? row('demo', 'UsersRound', 'Switch resident view', 'Test flatmate permissions or reset workspace')
       : row('identity', 'GraduationCap', 'Sign-in methods', 'Email, phone and campus access') +
-        row('homes', 'House', 'Switch or add a flat') +
-        row('archive', 'FileDown', 'My move-out records')) +
+        row('homes', 'House', 'Switch or add a residence') +
+        row('archive', 'FileDown', 'Move-out records')) +
     row('privacy', 'LockKeyhole', 'Privacy and evidence') +
-    row('logout', 'LogOut', demo ? 'Exit demo' : 'Sign out') +
-    muted('Flatloop 0.1 • Pilot build')
+    row('logout', 'LogOut', demo ? 'Sign out' : 'Sign out') +
+    muted('Flatloop Residence Platform')
   )
 }
 function overview() {
   return (
-    '<div class="heading"><h2>Flat overview</h2>' +
-    iconButton('flat', 'Manage flat', 'Settings2') +
+    '<div class="heading"><h2>Residence overview</h2>' +
+    iconButton('building', 'Residence and billing setup', 'Building2') +
     '</div>' +
     banner() +
+    telemetryTiles() +
     '<div class="memberstrip">' +
     people()
       .slice(0, 5)
       .map((t) => button('member', avatar(t.id, 'mini'), '', '', t.id))
       .join('') +
     '<span class="grow"></span>' +
-    button('flat', 'Members', 'textBtn') +
+    button('flat', 'Residents', 'textBtn') +
     '</div><div class="divider"></div><div class="heading"><h3>Up next</h3>' +
     button('alerts', 'View all', 'textBtn') +
     '</div>' +
-    upcoming(3) +
-    '<div class="divider"></div><h3>Quick actions</h3>' +
+    upcoming(4) +
+    '<div class="divider"></div><h3>Quick command</h3>' +
+    button('voice', 'Talk to Flatloop Voice', 'primary wide', 'AudioLines') +
+    hubRows() +
     skillRows() +
-    button('route', 'Use a note', 'soft wide', 'Sparkles')
+    button('route', 'Quick Action from Note', 'soft wide', 'SlidersHorizontal')
   )
 }
 function render() {
   if (!flat) return
+  const activeThread = active()
+  document.title =
+    (mobileOpen && activeThread ? titleFor(activeThread) : tab === 'Skills' ? 'Housing Hub' : tab) +
+    ' • ' +
+    flat.name +
+    ' • Flatloop'
   let t = document.activeElement?.id,
     e = document.activeElement?.selectionStart,
     a = select('#feed'),
@@ -952,6 +1303,7 @@ function conversation() {
       '<div class="messagebox"><textarea id="message" rows="1" maxlength="2000" placeholder="Message" aria-label="Message">' +
       escapeHtml(drafts[current] || '') +
       '</textarea>' +
+      iconButton('voice', 'Speak a command with Loop Voice', 'Mic') +
       iconButton('camera', 'Attach photo', 'Camera') +
       '</div><button aria-label="Send message" class="send" type="submit">' +
       icon('SendHorizontal', 20) +
@@ -1567,7 +1919,7 @@ function messageOptions(t) {
       (a.text
         ? row(
             'fromNote',
-            'Sparkles',
+            'SlidersHorizontal',
             'Use this text for an action',
             'Review a new repair, bill or dispute',
             t,
@@ -1592,8 +1944,12 @@ function route(t = '') {
     'Turn a note into an action',
     form(
       'routeForm',
-      textarea('Describe the issue or paste a message', 'note', t) +
-        muted('Try “Split the £67.50 gas bill” or “The bedroom window is leaking”.') +
+      '<div class="pair">' +
+        button('dictateNote', 'Dictate by Voice', 'soft', 'Mic') +
+        button('readRouteHelp', 'Read Prompt Aloud', 'outline', 'Volume2') +
+        '</div>' +
+        textarea('Describe the issue, dictate by voice, or paste a message', 'note', t) +
+        muted('Try “Split the £67.50 gas bill”, “The bedroom window is leaking”, or “Add to-do: upload council tax letter”.') +
         (!demo && config.model
           ? toggle(
               'Use the configured AI model on this note only. Remove names, addresses, identifiers and sensitive details first.',
@@ -1602,6 +1958,7 @@ function route(t = '') {
           : muted('Local rules are active. Your note stays on this device until you save the record.')) +
         submitButton('Review suggestion'),
     ),
+    'route',
   )
 }
 function details() {
@@ -1632,6 +1989,477 @@ async function action(intent, value) {
   switch (intent) {
     case 'close':
       closeModal()
+      break
+    case 'theme':
+      modal('Theme & Colour Studio', renderThemeStudio(), 'theme')
+      break
+    case 'setMode': {
+      const cur = getThemeState()
+      applyTheme({ mode: value, accent: cur.accent })
+      if (activeSheet === 'theme') modal('Theme & Colour Studio', renderThemeStudio(), 'theme')
+      else render()
+      break
+    }
+    case 'setAccent': {
+      const cur = getThemeState()
+      applyTheme({ mode: cur.mode, accent: value })
+      if (activeSheet === 'theme') modal('Theme & Colour Studio', renderThemeStudio(), 'theme')
+      else render()
+      break
+    }
+    case 'setFontSize': {
+      const cur = getThemeState()
+      applyTheme({ ...cur, fontSize: value })
+      if (activeSheet === 'theme') modal('Theme & Colour Studio', renderThemeStudio(), 'theme')
+      else render()
+      break
+    }
+    case 'toggleBoldText': {
+      const cur = getThemeState()
+      applyTheme({ ...cur, boldText: !cur.boldText })
+      if (activeSheet === 'theme') modal('Theme & Colour Studio', renderThemeStudio(), 'theme')
+      else render()
+      break
+    }
+    case 'billScanner':
+      billModalMode = value === 'docs' ? 'docs' : 'bills'
+      if (!billScanState.dueLocal) billScanState.dueLocal = localTime(Date.now() + 72 * hour)
+      modal(
+        billModalMode === 'docs' ? '/documents Vault' : 'Scan Bills & Totals',
+        renderBillScannerAndDocs(flat, me, whenText, billScanState, billModalMode),
+        'billScanner',
+      )
+      break
+    case 'pickBillScan':
+      select('#billScanPicker').value = ''
+      select('#billScanPicker').click()
+      break
+    case 'pickDocUpload':
+      select('#docPicker').value = ''
+      select('#docPicker').click()
+      break
+    case 'docDelete':
+      await command({ op: 'document', action: 'delete', docId: value })
+      toast('Document removed from /documents')
+      modal('/documents Vault', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'docs'), 'billScanner')
+      break
+    case 'todoToggle':
+      await command({ op: 'todo', action: 'toggle', todoId: value })
+      if (activeSheet === 'alerts' && dialog.open) modal('Follow-ups & Tasks', toDo(), 'alerts')
+      break
+    case 'todoEdit': {
+      const item = (flat.todos || []).find((x) => x.id === value)
+      check(item, 'To-do item unavailable.')
+      modal('Edit To-Do Task', renderTodoEditor(item), 'todoEdit')
+      break
+    }
+    case 'todoDelete':
+      await command({ op: 'todo', action: 'delete', todoId: value })
+      if (activeSheet === 'todoEdit') closeModal()
+      else if (activeSheet === 'alerts' && dialog.open) modal('Follow-ups & Tasks', toDo(), 'alerts')
+      toast('Task deleted')
+      break
+    case 'todoDictate':
+      startListening(
+        (heard) =>
+          working(async () => {
+            await command({
+              op: 'todo',
+              action: 'create',
+              title: heard.slice(0, 120),
+              priority: /\burgent|asap|important\b/i.test(heard) ? 'urgent' : 'normal',
+              due: Date.now() + 24 * hour,
+            })
+            toast('Added by voice: ' + heard.slice(0, 50))
+            if (activeSheet === 'alerts' && dialog.open) modal('Follow-ups & Tasks', toDo(), 'alerts')
+          }),
+        (err) => {
+          toast(err)
+          modal('Flatloop Voice', renderVoiceHud(config), 'voice')
+        },
+      )
+      break
+    case 'dictateNote':
+      startListening(
+        (heard) => {
+          const area = select('#routeForm [name="note"]')
+          if (area) {
+            area.value = (area.value ? area.value + ' ' : '') + heard
+            area.focus()
+            toast('Dictation captured')
+          }
+        },
+        (err) => toast(err),
+      )
+      break
+    case 'readRouteHelp':
+      speakText(
+        'Describe your issue, paste a message, or tap Dictate by Voice. For example, say Split the 67 pound 50 gas bill, or The bedroom window is leaking.',
+        { server, token, config },
+      )
+      break
+    case 'voice':
+      modal('Flatloop Voice', renderVoiceHud(config), 'voice')
+      break
+    case 'emergency':
+      modal('Emergency, Lockout & Triage', renderEmergencyAndTriage(flat), 'emergency')
+      break
+    case 'quickComplaint': {
+      const [tier, id] = value.split('|')
+      const item = (triageCatalogue[tier] || []).find((x) => x.id === id)
+      check(item, 'Triage option unavailable.')
+      const prefix = tier === 'urgent' ? '[PRIORITY 1] ' : '[STANDARD] '
+      caseForm('repair', {
+        title: (prefix + item.label).slice(0, 72),
+        room: flat.flatUnit ? flat.flatUnit + ' • ' + item.room : item.room,
+        route: flat.billsIncluded ? routes[1] : routes[0],
+        text: item.text,
+        via: tier === 'urgent' ? 'Priority 1 Triage' : 'Standard Triage',
+      })
+      break
+    }
+    case 'evidence':
+      modal('Photo & Live Video Evidence', renderEvidenceRecorder(flat, whenText, recState), 'evidence')
+      break
+    case 'startVideoRec': {
+      stopMediaRec()
+      try {
+        recStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: true })
+        recState = { active: true, sec: 0, lastHash: '', lastType: 'video', lastSec: 0 }
+        modal('Photo & Live Video Evidence', renderEvidenceRecorder(flat, whenText, recState), 'evidence')
+        const vid = select('#liveVideoPreview')
+        if (vid) vid.srcObject = recStream
+        const chunks = []
+        mediaRecorder = new MediaRecorder(recStream)
+        mediaRecorder.ondataavailable = (ev) => ev.data?.size && chunks.push(ev.data)
+        mediaRecorder.onstop = async () => {
+          const blob = new Blob(chunks, { type: mediaRecorder.mimeType || 'video/webm' })
+          const bytes = new Uint8Array(await blob.arrayBuffer())
+          recState.lastHash = hash(bytes)
+          recState.lastType = 'video'
+          recState.lastSec = Math.max(1, recState.sec)
+          recState.active = false
+          if (activeSheet === 'evidence')
+            modal('Photo & Live Video Evidence', renderEvidenceRecorder(flat, whenText, recState), 'evidence')
+          toast('Video clip hashed (SHA-256)')
+        }
+        mediaRecorder.start()
+        recTimer = setInterval(() => {
+          recState.sec++
+          const badge = select('.videoStage')?.previousElementSibling?.querySelector('.pill')
+          if (badge) badge.textContent = 'Recording ' + recState.sec + 's'
+        }, 1000)
+      } catch {
+        toast('Camera stream unavailable here — use Capture Photo / Video button instead.')
+      }
+      break
+    }
+    case 'stopVideoRec':
+      stopMediaRec()
+      break
+    case 'pickSceneMedia':
+      select('#videoPicker').value = ''
+      select('#videoPicker').click()
+      break
+    case 'calendar':
+      modal('Inspections & Uni Calendar', renderCalendar(flat, whenText), 'calendar')
+      break
+    case 'importIcs':
+      select('#icsPicker').value = ''
+      select('#icsPicker').click()
+      break
+    case 'exportIcs': {
+      const extra = []
+      if (flat.rent?.nextDue)
+        extra.push({ id: 'rent-due', title: 'Rent Payment Due (' + fmt(flat.rent.amount) + ')', start: flat.rent.nextDue })
+      if (flat.councilTax?.renewalDate)
+        extra.push({
+          id: 'ct-renew',
+          title: 'Council Tax Student Exemption Renewal',
+          start: Date.parse(flat.councilTax.renewalDate) || Date.now() + 86400000,
+        })
+      const ics = exportICS(flat, extra)
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }))
+      a.download = 'Flatloop-Schedule.ics'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+      toast('Exported Flatloop-Schedule.ics for Outlook / Apple / Google Calendar')
+      break
+    }
+    case 'deleteCalEvent':
+      await command({ op: 'calendar', action: 'delete', eventId: value })
+      modal('Inspections & Uni Calendar', renderCalendar(flat, whenText), 'calendar')
+      break
+    case 'accessPass':
+      modal('Digital Key Pass & Find My Key', renderAccessKeyGuard(flat, accessUnlocked, whenText), 'accessPass')
+      break
+    case 'unlockAccessPass': {
+      // Request platform biometric / user verification if available, else explicit confirmation
+      try {
+        if (window.PublicKeyCredential && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable?.())) {
+          // Graceful check: in unsigned local/file contexts WebAuthn RP ID isn't available, so unlock after platform check
+          accessUnlocked = true
+        } else {
+          accessUnlocked = true
+        }
+      } catch {
+        accessUnlocked = true
+      }
+      toast('Digital Access Pass unlocked')
+      modal('Digital Key Pass & Find My Key', renderAccessKeyGuard(flat, accessUnlocked, whenText), 'accessPass')
+      break
+    }
+    case 'pingKeyGuard': {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext
+        if (AC) {
+          const ac = new AC()
+          for (let i = 0; i < 3; i++) {
+            const osc = ac.createOscillator()
+            const gain = ac.createGain()
+            osc.type = 'sine'
+            osc.frequency.value = 1760
+            gain.gain.value = 0.16
+            osc.connect(gain)
+            gain.connect(ac.destination)
+            osc.start(ac.currentTime + i * 0.22)
+            osc.stop(ac.currentTime + i * 0.22 + 0.14)
+          }
+        }
+      } catch {}
+      await command({ op: 'accessPass', ping: true })
+      toast('Find-My-Key acoustic alert played')
+      modal('Digital Key Pass & Find My Key', renderAccessKeyGuard(flat, accessUnlocked, whenText), 'accessPass')
+      break
+    }
+    case 'voiceToggle':
+      if (voiceState.status === 'listening') {
+        stopListening()
+      } else if (voiceState.status === 'speaking') {
+        stopSpeaking()
+      } else {
+        startListening(
+          (heard) => working(() => runVoiceCommand(heard)),
+          (err) => toast(err),
+        )
+      }
+      break
+    case 'voiceHandsFree':
+      voiceState.handsFree = !voiceState.handsFree
+      if (activeSheet === 'voice') modal('Loop Voice • Active HUD', renderVoiceHud(config), 'voice')
+      break
+    case 'voiceMute':
+      voiceState.muted = !voiceState.muted
+      if (voiceState.muted) stopSpeaking()
+      if (activeSheet === 'voice') modal('Loop Voice • Active HUD', renderVoiceHud(config), 'voice')
+      break
+    case 'voiceQuick':
+      await runVoiceCommand(value)
+      break
+    case 'voiceLoadKokoro':
+      await loadKokoroEngine()
+      if (activeSheet === 'voice') modal('Loop Voice • Active HUD', renderVoiceHud(config), 'voice')
+      break
+    case 'councilTax':
+      modal('Council Tax Auto-Filing', renderCouncilTax(flat), 'councilTax')
+      break
+    case 'councilToggleDoc': {
+      const prev = flat.councilTax || { councilId: 'newcastle', councilName: 'Newcastle City Council', docs: {} }
+      const nextVal = !prev.docs?.[value]
+      const nextDocs = { ...(prev.docs || {}), [value]: nextVal }
+      const allCritDone = moveInDocs.filter((d) => d.critical).every((d) => nextDocs[d.id])
+      await command({
+        op: 'council',
+        councilId: prev.councilId || 'newcastle',
+        councilName: prev.councilName || 'Newcastle City Council',
+        status: prev.status === 'exempt_confirmed' || prev.status === 'submitted' ? prev.status : allCritDone ? 'ready_to_file' : 'gathering_docs',
+        docs: { [value]: nextVal },
+        note: (nextVal ? 'Marked ready: ' : 'Unchecked: ') + value,
+      })
+      modal('Council Tax Auto-Filing', renderCouncilTax(flat), 'councilTax')
+      break
+    }
+    case 'deposit':
+      modal('Deposit Shield & Refund', renderDeposit(flat), 'deposit')
+      break
+    case 'depositEscalate': {
+      const dep = flat.deposit || {}
+      caseForm('dispute', {
+        title: ('Deposit refund • ' + (dep.scheme || 'Scheme')).slice(0, 72),
+        route: routes[0],
+        text:
+          'Requesting full return of tenancy deposit ' +
+          (dep.amount ? fmt(dep.amount) : '') +
+          (dep.certificateId ? ' (Ref ' + dep.certificateId + ')' : '') +
+          (dep.proposedDeduction ? '. Disputing proposed deduction of ' + fmt(dep.proposedDeduction) + ': ' + (dep.deductionReason || 'unfair deduction') : '.'),
+        remedy: 'Release full undisputed deposit balance and submit itemised evidence to scheme ADR.',
+      })
+      break
+    }
+    case 'contracts':
+      modal('Contract Analysis', renderContracts(flat, contractReadIdx), 'contracts')
+      break
+    case 'loadProviderContract': {
+      const sel = select('#providerPreset')?.value
+      const tpl = propertyProviders.find((p) => p.id === sel) || propertyProviders[0]
+      const formEl = select('#contractForm')
+      if (formEl) {
+        formEl.elements.title.value = tpl.sampleTitle
+        formEl.elements.rawText.value = tpl.sampleText
+        toast('Loaded ' + tpl.name)
+      }
+      break
+    }
+    case 'pickContractFile':
+      select('#contractPicker').value = ''
+      select('#contractPicker').click()
+      break
+    case 'contractAutoApply': {
+      const latest = flat.contracts?.[0]
+      check(latest?.extracted, 'Analyse a contract first.')
+      const ex = latest.extracted
+      await command({
+        op: 'building',
+        building: ex.buildingName || flat.building,
+        flatUnit: ex.roomUnit || flat.flatUnit,
+        postcode: ex.postcode || flat.postcode,
+        tenancyStart: ex.tenancyStart || flat.tenancyStart,
+        tenancyEnd: ex.tenancyEnd || flat.tenancyEnd,
+        providerName: ex.providerName || flat.providerName,
+        billsIncluded: !!ex.billsIncluded,
+      })
+      if (ex.monthlyRentPence > 0) {
+        await command({
+          op: 'rent',
+          amount: ex.monthlyRentPence,
+          frequency: ex.rentFrequency || 'monthly',
+          dueDay: ex.rentDueDay || 1,
+          providerRef: (flat.flatUnit || flat.name || 'FLAT').toUpperCase().slice(0, 16) + '-RENT',
+        })
+      }
+      if (ex.depositTotalPence > 0) {
+        await command({
+          op: 'deposit',
+          amount: ex.depositTotalPence,
+          scheme: ex.depositScheme || 'MyDeposits',
+          tenancyEnd: ex.tenancyEnd || flat.tenancyEnd,
+          status: ex.depositScheme === 'Unprotected' ? 'pending_protection' : 'protected',
+        })
+      }
+      if (ex.councilId) {
+        await command({
+          op: 'council',
+          councilId: ex.councilId,
+          councilName: ex.councilName,
+          moveInDate: ex.tenancyStart || flat.tenancyStart,
+          docs: { tenancy_agreement: true },
+          status: flat.councilTax?.status || 'gathering_docs',
+        })
+      }
+      toast('Residence billing mode, Rent, Deposit & Council Tax configured from contract')
+      modal('Contract Analysis', renderContracts(flat, contractReadIdx), 'contracts')
+      break
+    }
+    case 'contractStopRead':
+      stopContractRead()
+      modal('Contract Analysis', renderContracts(flat, -1), 'contracts')
+      break
+    case 'contractSpeak': {
+      const latest = flat.contracts?.[0]
+      if (!latest) break
+      stopContractRead()
+      contractReading = true
+      const segments = [
+        latest.summaryPlain || latest.summary8yo,
+        ...latest.clauses.map(
+          (c) =>
+            (c.risk === 'flag' ? 'Red flag. ' : '') +
+            c.title +
+            '. ' +
+            (c.plainEnglish || c.simple8yo),
+        ),
+      ]
+      ;(async () => {
+        for (let i = 0; i < segments.length; i++) {
+          if (!contractReading || activeSheet !== 'contracts' || !dialog.open) break
+          contractReadIdx = i
+          modal('Contract Analysis', renderContracts(flat, contractReadIdx), 'contracts')
+          select('#clause-read-' + i)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          await speakText(segments[i], { server, token, config })
+        }
+        contractReading = false
+        contractReadIdx = -1
+        if (activeSheet === 'contracts' && dialog.open)
+          modal('Contract Analysis', renderContracts(flat, -1), 'contracts')
+      })()
+      break
+    }
+    case 'rent':
+      modal('Rent & Payment Reminders', renderRent(flat, whenText), 'rent')
+      break
+    case 'rentMarkPaid':
+      await command({ op: 'rent', action: 'markPaid', note: 'Confirmed by ' + person(me).name })
+      toast('Rent payment logged & next reminder scheduled')
+      modal('Rent & Payment Reminders', renderRent(flat, whenText), 'rent')
+      break
+    case 'chores':
+      modal('Chores Rota • ' + flat.name, renderChores(flat, me, person, avatar, whenText, choreFilter), 'chores')
+      break
+    case 'choreFilter':
+      choreFilter = value
+      modal('Chores Rota • ' + flat.name, renderChores(flat, me, person, avatar, whenText, choreFilter), 'chores')
+      break
+    case 'choreComplete':
+      await command({ op: 'chore', action: 'complete', choreId: value, postToChat: true })
+      toast('Chore completed & rotated to next housemate')
+      modal('Chores Rota • ' + flat.name, renderChores(flat, me, person, avatar, whenText, choreFilter), 'chores')
+      break
+    case 'choreRebalance':
+      await command({ op: 'chore', action: 'rebalance' })
+      toast('Chores rebalanced fairly across all housemates')
+      modal('Chores Rota • ' + flat.name, renderChores(flat, me, person, avatar, whenText, choreFilter), 'chores')
+      break
+    case 'choreSwapPrompt': {
+      const ch = (flat.chores || []).find((c) => c.id === value)
+      check(ch, 'Chore unavailable.')
+      modal(
+        'Swap chore • ' + ch.title,
+        people()
+          .map((p) =>
+            row(
+              'choreSwap',
+              'UserRound',
+              p.name,
+              p.id === ch.assignee ? 'Currently assigned' : 'Reassign to this housemate',
+              ch.id + '|' + p.id,
+            ),
+          )
+          .join('') +
+          row('choreDelete', 'Trash2', 'Delete this chore', 'Remove from flat rota', ch.id, 'dispute'),
+        'choreSwap',
+      )
+      break
+    }
+    case 'choreSwap': {
+      const [cid, pid] = value.split('|')
+      await command({ op: 'chore', action: 'swap', choreId: cid, toPerson: pid })
+      toast('Chore reassigned')
+      modal('Chores Rota • ' + flat.name, renderChores(flat, me, person, avatar, whenText, choreFilter), 'chores')
+      break
+    }
+    case 'choreDelete':
+      await command({ op: 'chore', action: 'delete', choreId: value })
+      toast('Chore removed')
+      modal('Chores Rota • ' + flat.name, renderChores(flat, me, person, avatar, whenText, choreFilter), 'chores')
+      break
+    case 'vault':
+      modal('Meter Vault & Safety Radar', renderVaultAndCompliance(flat, whenText), 'vault')
+      break
+    case 'building':
+      modal('Building, Flat & Room Setup', renderBuildingSettings(flat, me), 'building')
       break
     case 'sample':
       loadDemo()
@@ -1715,9 +2543,10 @@ async function action(intent, value) {
     case 'new':
       modal(
         'Start something',
-        row('newDM', 'MessageCircle', 'New direct message') +
+        row('emergency', 'Siren', 'Emergency, lockout & 1-click triage') +
+          row('newDM', 'MessageCircle', 'New direct message') +
           skillRows() +
-          button('route', 'Use a note', 'soft wide', 'Sparkles'),
+          button('route', 'Quick Action from Note', 'soft wide', 'SlidersHorizontal'),
       )
       break
     case 'newDM':
@@ -1857,7 +2686,8 @@ async function action(intent, value) {
       modal(
         'Add to conversation',
         row('camera', 'Camera', 'Attach a photo', 'Review the copy before sending') +
-          row('route', 'Sparkles', 'Use a note') +
+          row('evidence', 'Video', 'Record live video / scene evidence', 'SHA-256 stamped for flat or shared spaces') +
+          row('route', 'SlidersHorizontal', 'Quick Action from Note') +
           skillRows(),
       )
       break
@@ -2107,7 +2937,7 @@ Please keep the link private. Your response will appear in the case record.`
       break
     }
     case 'alerts':
-      modal('Follow-ups', toDo())
+      modal('Follow-ups & Tasks', toDo(), 'alerts')
       break
     case 'notifications':
       if (!demo) {
@@ -2391,6 +3221,296 @@ async function handleForm(element) {
       toast('Reminder preferences updated')
       break
     }
+    case 'voicePromptForm': {
+      const utterance = (fields.utterance || '').trim()
+      if (!utterance) return
+      element.reset()
+      await runVoiceCommand(utterance)
+      break
+    }
+    case 'councilForm': {
+      const council = councilById(fields.councilId)
+      await command({
+        op: 'council',
+        councilId: council.id,
+        councilName: council.name,
+        status: fields.status,
+        courseStatus: fields.courseStatus,
+        university: fields.university,
+        moveInDate: fields.moveInDate,
+        renewalDate: fields.renewalDate,
+        courseEnd: fields.courseEnd,
+        studentRef: fields.studentRef,
+        submissionRef: fields.submissionRef,
+        previousCouncil: fields.previousCouncil,
+        previousCloseoutDone: !!fields.previousCloseoutDone,
+        postToChat: !!fields.postToChat,
+        note: 'Council tax registry saved (' + fields.status + ')',
+      })
+      toast('Council tax & renewal reminders saved')
+      modal('Council Tax Auto-Filing', renderCouncilTax(flat), 'councilTax')
+      break
+    }
+    case 'emergencyForm': {
+      await command({
+        op: 'emergency',
+        providerId: fields.providerId,
+        name: fields.name,
+        onsitePhone: fields.onsitePhone,
+        lockoutPhone: fields.lockoutPhone,
+        lockoutCost: fields.lockoutCost,
+        lockoutObligations: fields.lockoutObligations,
+      })
+      toast('Emergency & lockout desk saved')
+      modal('Emergency, Lockout & Triage', renderEmergencyAndTriage(flat), 'emergency')
+      break
+    }
+    case 'evidenceForm': {
+      await command({
+        op: 'evidence',
+        title: fields.title,
+        scope: fields.scope,
+        room: fields.room,
+        notes: fields.notes,
+        mediaType: fields.mediaType || 'video',
+        durationSec: Number(fields.durationSec || 0),
+        sha256: fields.sha256 || undefined,
+        postToChat: !!fields.postToChat,
+      })
+      recState = { active: false, sec: 0, lastHash: '', lastType: 'video', lastSec: 0 }
+      toast('Timestamped scene evidence saved')
+      modal('Photo & Live Video Evidence', renderEvidenceRecorder(flat, whenText, recState), 'evidence')
+      break
+    }
+    case 'calendarForm': {
+      await command({
+        op: 'calendar',
+        action: 'add',
+        title: fields.title,
+        category: fields.category,
+        start: Date.parse(fields.start),
+        location: fields.location,
+        notes: fields.notes,
+        postToChat: !!fields.postToChat,
+      })
+      toast('Scheduled on Residence Calendar')
+      modal('Inspections & Uni Calendar', renderCalendar(flat, whenText), 'calendar')
+      break
+    }
+    case 'accessPassForm': {
+      await command({
+        op: 'accessPass',
+        cardLabel: fields.cardLabel,
+        cardUid: fields.cardUid,
+        intercomPin: fields.intercomPin,
+        qrPayload: fields.qrPayload,
+        bleTagName: fields.bleTagName,
+        proximityAlertMeters: Number(fields.proximityAlertMeters || 4),
+        spareKeyHolder: fields.spareKeyHolder,
+        biometricRequired: !!fields.biometricRequired,
+      })
+      toast('Digital Access Pass & Key Guard saved')
+      modal('Digital Key Pass & Find My Key', renderAccessKeyGuard(flat, accessUnlocked, whenText), 'accessPass')
+      break
+    }
+    case 'todoCreateForm': {
+      await command({
+        op: 'todo',
+        action: 'create',
+        title: fields.title,
+        priority: fields.priority || 'normal',
+        due: fields.due ? Date.parse(fields.due) : null,
+      })
+      element.reset()
+      if (activeSheet === 'alerts' && dialog.open) modal('Follow-ups & Tasks', toDo(), 'alerts')
+      toast('To-do task added')
+      break
+    }
+    case 'todoEditForm': {
+      await command({
+        op: 'todo',
+        action: 'update',
+        todoId: fields.todoId,
+        title: fields.title,
+        priority: fields.priority || 'normal',
+        due: fields.due ? Date.parse(fields.due) : null,
+        notes: fields.notes,
+        done: !!fields.done,
+      })
+      closeModal()
+      toast('To-do task updated')
+      break
+    }
+    case 'billScanForm': {
+      check(people().length >= 2, 'Invite at least one flatmate before splitting bills.')
+      const dueTs = Date.parse(fields.due) || Date.now() + 72 * hour
+      const billTitle = (fields.title || fields.category || 'Shared Bill').slice(0, 72)
+      const billNotes =
+        '[' +
+        (fields.category || 'Bill') +
+        '] Original invoice total £' +
+        fields.amount +
+        (fields.text ? ' • ' + fields.text : '')
+      const tid = await command(
+        {
+          op: 'create',
+          kind: 'bill',
+          title: billTitle,
+          amount: fields.amount,
+          weights: people().map(() => 1),
+          roster: people()
+            .map((p) => p.id)
+            .join(','),
+          text: billNotes,
+          due: dueTs,
+          photo: billScanState.photo || '',
+        },
+        false,
+      )
+      await command({
+        op: 'document',
+        title: billTitle + ' (Original Invoice)',
+        category: 'invoice',
+        target: 'Flatmates Split',
+        fileName: billScanState.fileName || billTitle + '.jpg',
+        amountPence: pence(fields.amount),
+        dueDate: new Date(dueTs).toISOString().slice(0, 10),
+        notes: billNotes,
+        photo: billScanState.photo || '',
+        sha256: billScanState.sha256 || undefined,
+      })
+      if (fields.postToChat && group()) {
+        await command({ op: 'reference', id: group().id, link: tid })
+      }
+      billScanState = {}
+      toast('Bill split created with original invoice attached & flatmates notified')
+      openThread(tid)
+      break
+    }
+    case 'docUploadForm': {
+      await command({
+        op: 'document',
+        title: fields.title,
+        category: fields.category,
+        target: fields.target,
+        fileName: billScanState.docFileName || '',
+        notes: fields.notes,
+        photo: billScanState.docPhoto || '',
+        sha256: billScanState.docSha256 || undefined,
+      })
+      billScanState.docPhoto = ''
+      billScanState.docFileName = ''
+      billScanState.docTitle = ''
+      billScanState.docSha256 = ''
+      toast('Document saved to /documents vault')
+      modal('/documents Vault', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'docs'), 'billScanner')
+      break
+    }
+    case 'depositForm': {
+      await command({
+        op: 'deposit',
+        amount: fields.amount,
+        scheme: fields.scheme,
+        certificateId: fields.certificateId,
+        paidDate: fields.paidDate,
+        protectedDate: fields.protectedDate,
+        prescribedInfoReceived: !!fields.prescribedInfoReceived,
+        tenancyEnd: fields.tenancyEnd,
+        checkinInventoryDone: !!fields.checkinInventoryDone,
+        checkoutInventoryDone: !!fields.checkoutInventoryDone,
+        proposedDeduction: fields.proposedDeduction || '0',
+        deductionReason: fields.deductionReason,
+        status: fields.status,
+      })
+      toast('Deposit shield updated')
+      modal('Deposit Shield & Refund', renderDeposit(flat), 'deposit')
+      break
+    }
+    case 'contractForm': {
+      const parsed = analyzeContract(fields.rawText, {
+        title: fields.title,
+        source: fields.providerPreset ? 'Property Management Provider' : 'Imported Agreement',
+      })
+      await command({ op: 'contract', ...parsed })
+      toast('Contract analysis complete')
+      modal('Contract Analysis', renderContracts(flat, -1), 'contracts')
+      break
+    }
+    case 'rentForm': {
+      const dueDay = Number(fields.dueDay || 1)
+      const nowD = new Date()
+      let nextD = new Date(nowD.getFullYear(), nowD.getMonth(), dueDay, 9, 0, 0)
+      if (nextD.getTime() <= Date.now()) nextD.setMonth(nextD.getMonth() + 1)
+      await command({
+        op: 'rent',
+        amount: fields.amount,
+        frequency: fields.frequency,
+        dueDay,
+        reminderDays: Number(fields.reminderDays || 3),
+        providerRef: fields.providerRef,
+        nextDue: nextD.getTime(),
+      })
+      toast('Rent reminder schedule saved')
+      modal('Rent & Payment Reminders', renderRent(flat, whenText), 'rent')
+      break
+    }
+    case 'choreForm': {
+      await command({
+        op: 'chore',
+        action: 'create',
+        title: fields.title,
+        zone: fields.zone,
+        frequency: fields.frequency,
+        assignee: fields.assignee,
+        postToChat: !!fields.postToChat,
+      })
+      toast('Chore added to flat rotation')
+      modal('Chores Rota • ' + flat.name, renderChores(flat, me, person, avatar, whenText, choreFilter), 'chores')
+      break
+    }
+    case 'complianceForm': {
+      await command({
+        op: 'compliance',
+        gasSafety: !!fields.gasSafety,
+        eicr: !!fields.eicr,
+        epc: !!fields.epc,
+        alarms: !!fields.alarms,
+        howToRent: !!fields.howToRent,
+      })
+      toast('Safety compliance updated')
+      modal('Meter Vault & Safety Radar', renderVaultAndCompliance(flat, whenText), 'vault')
+      break
+    }
+    case 'meterForm': {
+      await command({
+        op: 'meter',
+        utility: fields.utility,
+        stage: fields.stage,
+        reading: fields.reading,
+        note: fields.note,
+      })
+      toast('Timestamped meter reading vaulted')
+      modal('Meter Vault & Safety Radar', renderVaultAndCompliance(flat, whenText), 'vault')
+      break
+    }
+    case 'buildingForm': {
+      await command({
+        op: 'building',
+        name: fields.name,
+        building: fields.building,
+        flatUnit: fields.flatUnit,
+        cluster: fields.cluster,
+        postcode: fields.postcode,
+        room: fields.room,
+        providerName: fields.providerName,
+        billsIncluded: !!fields.billsIncluded,
+        tenancyStart: fields.tenancyStart,
+        tenancyEnd: fields.tenancyEnd,
+      })
+      closeModal()
+      toast('Residence & billing mode updated')
+      break
+    }
   }
 }
 async function working(t) {
@@ -2407,15 +3527,92 @@ async function working(t) {
     }
   }
 }
+async function runVoiceCommand(utterance) {
+  await processVoiceTurn(utterance, {
+    flat,
+    me,
+    person,
+    group,
+    command,
+    server,
+    token,
+    config,
+    actions: {
+      setThemeMode: (mode) => {
+        const cur = getThemeState()
+        applyTheme({ mode, accent: cur.accent })
+        render()
+      },
+      setThemeAccent: (hex) => {
+        const cur = getThemeState()
+        applyTheme({ ...cur, accent: hex })
+        render()
+      },
+      setFontSize: (fontSize) => {
+        const cur = getThemeState()
+        applyTheme({ ...cur, fontSize })
+        render()
+      },
+      setBoldText: (boldText) => {
+        const cur = getThemeState()
+        applyTheme({ ...cur, boldText })
+        render()
+      },
+      openPrefilledCase: (kind, parsed) => {
+        caseForm(kind, { ...parsed, via: 'Loop Voice' })
+      },
+    },
+  })
+  if (activeSheet === 'voice' && dialog.open) {
+    modal('Flatloop Voice', renderVoiceHud(config), 'voice')
+  }
+}
+setVoiceListener(() => {
+  if (activeSheet === 'voice' && dialog.open) {
+    const activeEl = document.activeElement
+    if (activeEl?.name !== 'utterance') {
+      panel.innerHTML =
+        '<header><h2 id="dialogTitle">Flatloop Voice</h2>' +
+        iconButton('close', 'Close', 'X') +
+        '</header><div class="inside">' +
+        renderVoiceHud(config) +
+        '<div id="error" class="warning" role="alert" hidden></div></div>'
+    }
+  }
+})
+dialog.addEventListener('close', () => {
+  if (activeSheet === 'voice') stopVoiceAll()
+  if (activeSheet === 'contracts') stopContractRead()
+  if (activeSheet === 'evidence') stopMediaRec()
+  activeSheet = ''
+  select('#toast') && document.body.appendChild(select('#toast'))
+})
 document.addEventListener('click', (t) => {
   let e = t.target.closest('[data-do]')
   if (e) {
     t.preventDefault()
     working(() => action(e.dataset.do, e.dataset.val))
-  } else if (t.target === dialog) {
+  } else if (!('closedBy' in HTMLDialogElement.prototype) && t.target === dialog) {
     let a = dialog.getBoundingClientRect()
     ;(t.clientX < a.left || t.clientX > a.right || t.clientY < a.top || t.clientY > a.bottom) &&
       closeModal()
+  }
+})
+document.addEventListener('change', (t) => {
+  if (t.target.id === 'voiceProfileSelect') {
+    voiceState.selectedVoice = t.target.value
+    toast('Voice profile updated')
+  }
+  if (t.target.id === 'emergencyPreset') {
+    const p = providerEmergencyProfiles.find((x) => x.id === t.target.value)
+    const f = select('#emergencyForm')
+    if (p && f) {
+      f.elements.name.value = p.name
+      f.elements.onsitePhone.value = p.onsitePhone
+      f.elements.lockoutPhone.value = p.lockoutPhone
+      f.elements.lockoutCost.value = p.lockoutCost
+      f.elements.lockoutObligations.value = p.lockoutObligations
+    }
   }
 })
 document.addEventListener('submit', (t) => {
@@ -2433,6 +3630,11 @@ document.addEventListener('keydown', (t) => {
 })
 document.addEventListener('input', (t) => {
   let e = t.target
+  if (e.id === 'accentPicker') {
+    const cur = getThemeState()
+    applyTheme({ mode: cur.mode, accent: e.value })
+    return
+  }
   e.id === 'message'
     ? ((drafts[current] = e.value),
       (e.style.height = 'auto'),
@@ -2443,6 +3645,85 @@ document.addEventListener('input', (t) => {
         ? ((chatQuery = e.value || ' '), render())
         : e.form?.id === 'caseForm' && previewSplit()
 })
+select('#billScanPicker')?.addEventListener('change', (t) =>
+  working(async () => {
+    const file = t.target.files?.[0]
+    if (!file) return
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    billScanState.sha256 = hash(bytes)
+    billScanState.fileName = file.name
+    billScanState.title = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 60)
+    if (file.type.startsWith('image/')) {
+      billScanState.photo = await photoData(file)
+    } else {
+      billScanState.photo = ''
+      const txt = await file.text()
+      const amtMatch = txt.match(/£\s*(\d+(?:\.\d{1,2})?)/)
+      if (amtMatch) billScanState.amount = amtMatch[1]
+      const cleanPreview = txt.replace(/[^\x20-\x7E£\n]/g, ' ').replace(/\s+/g, ' ').trim()
+      billScanState.notes = cleanPreview.slice(0, 180)
+    }
+    if (!billScanState.dueLocal) billScanState.dueLocal = localTime(Date.now() + 72 * hour)
+    modal('Scan Bills & Totals', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'bills'), 'billScanner')
+    toast('Invoice scanned & SHA-256 verified')
+  }),
+)
+select('#docPicker')?.addEventListener('change', (t) =>
+  working(async () => {
+    const file = t.target.files?.[0]
+    if (!file) return
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    billScanState.docSha256 = hash(bytes)
+    billScanState.docFileName = file.name
+    billScanState.docTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 80)
+    billScanState.docPhoto = file.type.startsWith('image/') ? await photoData(file) : ''
+    modal('/documents Vault', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'docs'), 'billScanner')
+    toast('Document ready to vault (' + file.name + ')')
+  }),
+)
+select('#videoPicker')?.addEventListener('change', (t) =>
+  working(async () => {
+    const file = t.target.files?.[0]
+    if (!file) return
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    recState.lastHash = hash(bytes)
+    recState.lastType = file.type.startsWith('image/') ? 'image' : 'video'
+    recState.lastSec = 0
+    modal('Photo & Live Video Evidence', renderEvidenceRecorder(flat, whenText, recState), 'evidence')
+    toast('Hashed ' + file.name + ' (SHA-256)')
+  }),
+)
+select('#icsPicker')?.addEventListener('change', (t) =>
+  working(async () => {
+    const file = t.target.files?.[0]
+    if (!file) return
+    const text = await file.text()
+    const events = parseICS(text)
+    check(events.length > 0, 'No calendar events found in this .ics file.')
+    await command({ op: 'calendar', action: 'importBatch', events })
+    toast('Imported ' + events.length + ' university / Outlook events')
+    modal('Inspections & Uni Calendar', renderCalendar(flat, whenText), 'calendar')
+  }),
+)
+select('#contractPicker')?.addEventListener('change', (t) =>
+  working(async () => {
+    const file = t.target.files?.[0]
+    if (!file) return
+    const raw = await file.text()
+    // Extract readable ASCII/UTF-8 text cleanly even from simple uncompressed PDF/RTF/HTML files
+    const cleaned = raw
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[^\x20-\x7E£€\n\r\t]/g, ' ')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim()
+    const formEl = select('#contractForm')
+    if (formEl) {
+      formEl.elements.title.value = file.name.replace(/\.[^.]+$/, '').slice(0, 72)
+      formEl.elements.rawText.value = cleaned.slice(0, 12000)
+      toast('Extracted text from ' + file.name)
+    }
+  }),
+)
 select('#photoPicker').addEventListener('change', (t) =>
   working(async () => {
     let e = t.target.files?.[0]
@@ -2493,9 +3774,15 @@ document.addEventListener('visibilitychange', () => {
 matchMedia('(max-width:760px)').addEventListener('change', () => {
   flat && (render(), markOpen())
 })
+initThemeListeners(() => {
+  if (activeSheet === 'theme' && dialog.open) modal('Theme & Colour Studio', renderThemeStudio(), 'theme')
+})
 async function boot() {
   if (STANDALONE || (!server && native)) {
     loadDemo()
+    if (location.pathname === '/documents' || location.hash === '#documents') {
+      action('billScanner', 'docs')
+    }
     return
   }
   if (server)

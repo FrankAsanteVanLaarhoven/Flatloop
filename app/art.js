@@ -36,7 +36,6 @@ import {
   ExternalLink,
   Clipboard,
   RotateCcw,
-  Sparkles,
   LayoutGrid,
   KeyRound,
   GraduationCap,
@@ -76,7 +75,56 @@ import {
   RefreshCw,
   WifiOff,
   ListChecks,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Palette,
+  Sun,
+  Moon,
+  Monitor,
+  Landmark,
+  FileCheck2,
+  Scale,
+  CalendarCheck2,
+  Repeat,
+  Radio,
+  Gauge,
+  Building2,
+  ShieldAlert,
+  Cpu,
+  Flame,
+  Zap,
+  Droplets,
+  Upload,
+  ArrowLeftRight,
+  Trash2,
+  CheckSquare,
+  Square,
+  AudioLines,
+  Play,
+  Pause,
+  Sliders,
+  Lock,
+  Unlock,
+  FileSearch,
+  ClipboardList,
+  Receipt,
+  Banknote,
+  Home,
+  Fingerprint,
+  QrCode,
+  Video,
+  Siren,
+  KeySquare,
+  Calendar,
+  PhoneOutgoing,
+  Bluetooth,
+  XCircle,
+  Terminal,
+  SquareStop,
 } from 'lucide'
+
 const symbols = {
   House,
   MessagesSquare,
@@ -115,7 +163,6 @@ const symbols = {
   ExternalLink,
   Clipboard,
   RotateCcw,
-  Sparkles,
   LayoutGrid,
   KeyRound,
   GraduationCap,
@@ -155,24 +202,74 @@ const symbols = {
   RefreshCw,
   WifiOff,
   ListChecks,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Palette,
+  Sun,
+  Moon,
+  Monitor,
+  Landmark,
+  FileCheck2,
+  Scale,
+  CalendarCheck2,
+  Repeat,
+  Radio,
+  Gauge,
+  Building2,
+  ShieldAlert,
+  Cpu,
+  Flame,
+  Zap,
+  Droplets,
+  Upload,
+  ArrowLeftRight,
+  Trash2,
+  CheckSquare,
+  Square,
+  AudioLines,
+  Play,
+  Pause,
+  Sliders,
+  Lock,
+  Unlock,
+  FileSearch,
+  ClipboardList,
+  Receipt,
+  Banknote,
+  Home,
+  Fingerprint,
+  QrCode,
+  Video,
+  Siren,
+  KeySquare,
+  Calendar,
+  PhoneOutgoing,
+  Bluetooth,
+  XCircle,
+  Terminal,
+  SquareStop,
 }
-function icon(t, e = 20, a = '') {
+
+function icon(name, size = 20, cls = '') {
+  const nodes = symbols[name] || symbols.CircleHelp
   return (
     '<svg viewBox="0 0 24 24" width="' +
-    e +
+    size +
     '" height="' +
-    e +
-    '" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85" aria-hidden="true" class="' +
-    a +
+    size +
+    '" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" aria-hidden="true" class="' +
+    cls +
     '">' +
-    symbols[t]
+    nodes
       .map(
-        ([r, o]) =>
+        ([tag, attrs]) =>
           '<' +
-          r +
+          tag +
           ' ' +
-          Object.entries(o)
-            .map(([s, n]) => s + '="' + n + '"')
+          Object.entries(attrs)
+            .map(([k, v]) => k + '="' + v + '"')
             .join(' ') +
           ' />',
       )
@@ -180,8 +277,11 @@ function icon(t, e = 20, a = '') {
     '</svg>'
   )
 }
-var mark =
-    '<svg viewBox="0 0 44 44" width="38" height="38" fill="none" aria-hidden="true"><rect width="44" height="44" rx="14" fill="#006957"/><path d="M11 32V19a4 4 0 0 1 1.6-3.2l7-5.3a4 4 0 0 1 4.8 0l7 5.3A4 4 0 0 1 33 19v8a4 4 0 0 1-4 4H18l-7 4Z" stroke="#fff" stroke-width="3.2" stroke-linejoin="round"/><path d="M18 23q4.5 5 9 0" stroke="#bcf3a5" stroke-width="3" stroke-linecap="round"/></svg>',
-  houseArt =
-    '<svg viewBox="0 0 210 132" fill="none" aria-hidden="true" class="town"><circle cx="150" cy="40" r="27" fill="#f4d887"/><path d="M16 132Q34 68 102 71T210 59V132" fill="#68b99a"/><path d="M93 27h13c3-8 14-9 17 0h10M32 54h14c3-8 11-9 15 0h10" stroke="#b0e6cd" stroke-width="2.4" stroke-linecap="round"/><path d="M121 78v-9l26-22h44l23 24v61h-93Z" fill="#e6c0a4"/><path d="M146 47h46l24 23h-46Z" fill="#123f3d"/><path d="m122 71 24-24 24 24v61h-48Z" fill="#ffdfbb"/><path d="M83 48V33h10v15m50 5V36h10v17" fill="#eebf92"/><path d="M75 38h54l29 31h-55L75 40Z" fill="#184e4b"/><path d="M95 69h62v63H95Z" fill="#c57c5b"/><path d="M42 69l32-31 32 31v63H42Z" fill="#f5aa76"/><path d="M37 71 74 36l36 35" stroke="#fbdbb3" stroke-width="4"/><g fill="#23645b" stroke="#ffefd0" stroke-width="2"><path d="M52 78h11v16H52zM84 78h11v16H84zM52 105h11v16H52zM84 105h11v16H84zM72 56h5v8h-5zM114 78h10v16h-10zM134 78h10v16h-10zM114 105h10v16h-10zM134 105h10v16h-10zM169 79h10v16h-10zM192 79h10v16h-10z"/></g><path d="M67 132v-23a7 7 0 0 1 14 0v23" fill="#14554f"/><g fill="#93cea0"><ellipse cx="28" cy="99" rx="16" ry="27"/><ellipse cx="182" cy="106" rx="15" ry="25"/></g><path d="M28 132V91m0 23 9-11m-9 2-7-7m161 34v-28m0 15 7-9" stroke="#196353" stroke-width="2" stroke-linecap="round"/><path d="M-4 132q22-15 37 0 10-22 25 0m53 0q12-18 26-3 10-30 29-5 10-9 16 3 13-23 30-14v19" fill="#459475"/></svg>'
-export { icon, mark, houseArt }
+
+const mark =
+  '<svg viewBox="0 0 40 40" width="34" height="34" fill="none" aria-hidden="true" class="brandMark"><rect width="40" height="40" rx="12" fill="var(--accent)"/><rect x="6.5" y="6.5" width="27" height="27" rx="7.5" stroke="var(--accent-on)" stroke-opacity="0.28" stroke-width="1.25"/><path d="M13 27V15.5L20 11l7 4.5V27" stroke="var(--accent-on)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 21.5h7M20 18v7" stroke="var(--accent-on)" stroke-width="2.2" stroke-linecap="round"/></svg>'
+
+const hudGrid =
+  '<span class="hudArcs" aria-hidden="true"><span class="arc a1"></span><span class="arc a2"></span><span class="arc a3"></span></span>'
+
+export { icon, mark, hudGrid }

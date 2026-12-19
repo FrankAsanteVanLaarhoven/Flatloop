@@ -18,9 +18,13 @@ import {
   brief,
   routes,
   dueList,
+  hubDueList,
   hash,
   emergency,
 } from '../shared/core.mjs'
+import { buildCouncilFilingPacket, buildDepositRefundLetter, propertyProviders } from '../shared/uk_housing.mjs'
+import { analyzeContract } from '../shared/contracts.mjs'
+import { parseICS, exportICS } from '../shared/calendar.mjs'
 import { service } from '../server/api.mjs'
 import { storage } from '../server/store.mjs'
 import { destination, suggest, signature } from '../server/channels.mjs'
@@ -563,4 +567,169 @@ test('28. Verified callback accepts the destination number only and ignores a du
   await trigger('77')
   await trigger('77')
   assert.equal(calls, 1)
+})
+
+test('29. Council tax auto-filing tracks registered council, docs checklist and packet', () => {
+  const { h } = demo()
+  act(h, 'a', {
+    op: 'council',
+    councilId: 'manchester',
+    councilName: 'Manchester City Council',
+    university: 'University of Manchester',
+    studentRef: 'UOM-9921',
+    previousCouncil: 'Leeds City Council',
+    previousCloseoutDone: true,
+    docs: { prev_council_close: true, electoral_roll: true },
+    status: 'ready_to_file',
+    postToChat: true,
+  })
+  assert.equal(h.councilTax.councilId, 'manchester')
+  assert.equal(h.councilTax.status, 'ready_to_file')
+  const packet = buildCouncilFilingPacket(h, h.councilTax)
+  assert.match(packet, /Manchester City Council/)
+  assert.match(packet, /CLASS N/i)
+  assert.match(packet, /UOM-9921/)
+})
+
+test('30. Deposit shield tracks protection, deductions and formal refund letter', () => {
+  const { h } = demo()
+  act(h, 'a', {
+    op: 'deposit',
+    amount: '2400.00',
+    scheme: 'DPS',
+    certificateId: 'DPS-7712',
+    proposedDeduction: '220.00',
+    deductionReason: 'Mandatory cleaning fee',
+    status: 'deduction_proposed',
+  })
+  assert.equal(h.deposit.amount, 240000)
+  assert.equal(h.deposit.proposedDeduction, 22000)
+  const letter = buildDepositRefundLetter(h, h.deposit)
+  assert.match(letter, /£2400\.00/)
+  assert.match(letter, /£220\.00/)
+  assert.match(letter, /Alternative Dispute Resolution/)
+})
+
+test('31. Contract explainer extracts StudentFM all-inclusive & private separate+water contracts with red flags', () => {
+  const pbsa = analyzeContract(propertyProviders[0].sampleText, { title: propertyProviders[0].sampleTitle })
+  assert.equal(pbsa.extracted.depositScheme, 'MyDeposits')
+  assert.equal(pbsa.extracted.councilId, 'newcastle')
+  assert.equal(pbsa.extracted.billsIncluded, true)
+  assert.equal(pbsa.extracted.monthlyRentPence, 60836)
+  assert.ok(pbsa.flagCount >= 1)
+  assert.ok(pbsa.dos.length >= 3 && pbsa.donts.length >= 3 && pbsa.accountability.length >= 4)
+
+  const priv = analyzeContract(propertyProviders[1].sampleText, { title: propertyProviders[1].sampleTitle })
+  assert.equal(priv.extracted.billsIncluded, false)
+  assert.equal(priv.extracted.waterSeparate, true)
+  assert.ok(priv.clauses.some((c) => c.id === 'illegal_fees' && c.risk === 'flag'))
+})
+
+test('32. Rent schedule and payment logging advances due cycle and surfaces in hubDueList', () => {
+  const { h } = demo()
+  const before = h.rent.nextDue
+  act(h, 'a', { op: 'rent', action: 'markPaid', note: 'Bank transfer' })
+  assert.ok(h.rent.nextDue > before)
+  assert.equal(h.rent.payments.length, 1)
+  assert.ok(hubDueList(h, 'a').some((x) => x.kind === 'rent'))
+})
+
+test('33. Chores organiser supports daily/weekly/monthly rotation, chat posting, swap and rebalance', () => {
+  const { h, group } = demo()
+  const beforeMsgs = group.events.length
+  const cid = act(h, 'a', {
+    op: 'chore',
+    action: 'create',
+    title: 'Clean microwave',
+    zone: 'Kitchen',
+    frequency: 'daily',
+    assignee: 'a',
+    postToChat: true,
+  })
+  assert.equal(group.events.length, beforeMsgs + 1)
+  act(h, 'a', { op: 'chore', action: 'complete', choreId: cid, postToChat: true })
+  const ch = h.chores.find((c) => c.id === cid)
+  assert.equal(ch.streak, 1)
+  assert.equal(ch.assignee, 'b')
+  act(h, 'b', { op: 'chore', action: 'swap', choreId: cid, toPerson: 'd' })
+  assert.equal(ch.assignee, 'd')
+  act(h, 'a', { op: 'chore', action: 'rebalance' })
+  assert.equal(h.chores[0].assignee, 'a')
+})
+
+test('34. Meter vault hashes readings, building scopes rooms, and unknown routes return 404', async (t) => {
+  const { h } = demo()
+  const mid = act(h, 'a', { op: 'meter', utility: 'water', stage: 'move_out', reading: '912 m3' })
+  assert.ok(h.meters.find((m) => m.id === mid).hash)
+  act(h, 'a', { op: 'building', building: 'North Block', flatUnit: 'Flat 9', postcode: 'ne1 7ru', room: 'Room 1A' })
+  assert.equal(h.postcode, 'NE1 7RU')
+  assert.equal(h.rooms.a, 'Room 1A')
+
+  const { app, db } = service(':memory:', {})
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((r) => server.once('listening', r))
+  t.after(() => {
+    server.close()
+    db.close()
+  })
+  const res = await fetch('http://127.0.0.1:' + server.address().port + '/nonexistent-page')
+  assert.equal(res.status, 404)
+  assert.match(await res.text(), /Page not found \(404\)/)
+})
+
+test('35. Calendar ICS import/export, live video evidence hashing, and digital access pass work end-to-end', () => {
+  const { h, group } = demo()
+  const ics =
+    'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:CSC3121 Distributed Systems Lecture\r\nDTSTART:20261221T100000Z\r\nDTEND:20261221T110000Z\r\nLOCATION:Urban Sciences Building\r\nEND:VEVENT\r\nEND:VCALENDAR'
+  const parsed = parseICS(ics)
+  assert.equal(parsed.length, 1)
+  act(h, 'a', { op: 'calendar', action: 'importBatch', events: parsed })
+  const exported = exportICS(h)
+  assert.match(exported, /CSC3121 Distributed Systems Lecture/)
+
+  const before = group.events.length
+  const eid = act(h, 'a', {
+    op: 'evidence',
+    scope: 'shared_space',
+    mediaType: 'video',
+    title: 'Shared kitchen sink drip',
+    room: 'Kitchen',
+    durationSec: 12,
+    postToChat: true,
+  })
+  assert.ok(h.evidenceMedia.find((e) => e.id === eid).sha256)
+  assert.equal(group.events.length, before + 1)
+
+  act(h, 'a', { op: 'accessPass', cardLabel: 'BH_124 Card', proximityAlertMeters: 5, ping: true })
+  assert.equal(h.accessPass.proximityAlertMeters, 5)
+  assert.ok(h.accessPass.lastKeyPing)
+})
+
+test('36. Full CRUD to-do tasks and /documents vault work with SHA-256 integrity', () => {
+  const { h } = demo()
+  const tid = act(h, 'a', {
+    op: 'todo',
+    action: 'create',
+    title: 'Upload university exemption letter',
+    priority: 'urgent',
+    due: now() + 86400000,
+  })
+  assert.ok(h.todos.some((x) => x.id === tid && !x.done))
+  act(h, 'a', { op: 'todo', action: 'update', todoId: tid, title: 'Submit Council Tax Class N letter', notes: 'PDF ready' })
+  assert.equal(h.todos.find((x) => x.id === tid).title, 'Submit Council Tax Class N letter')
+  act(h, 'a', { op: 'todo', action: 'toggle', todoId: tid })
+  assert.equal(h.todos.find((x) => x.id === tid).done, true)
+  act(h, 'a', { op: 'todo', action: 'delete', todoId: tid })
+  assert.ok(!h.todos.some((x) => x.id === tid))
+
+  const did = act(h, 'a', {
+    op: 'document',
+    title: 'Northumbrian Water Q4 Invoice',
+    category: 'invoice',
+    target: 'Flatmates Split',
+    amountPence: 9460,
+  })
+  assert.ok(h.documents.find((d) => d.id === did).sha256)
+  act(h, 'a', { op: 'document', action: 'delete', docId: did })
+  assert.ok(!h.documents.some((d) => d.id === did))
 })

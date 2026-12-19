@@ -148,13 +148,35 @@ var flows = {
     /\b(gas (smell|leak)|smell.{0,8}gas|fire\b|carbon monoxide|sparking|electric shock|immediate danger|live wires?)\b/i.test(
       t,
     )
-function home(flatName, founder) {
+function home(flatName, founder, meta = {}) {
   let data = {
     id: uid(),
     name: clean(flatName, 50),
+    building: clean(meta.building || '', 64, false),
+    flatUnit: clean(meta.flatUnit || '', 32, false),
+    cluster: clean(meta.cluster || '', 48, false),
+    postcode: clean(meta.postcode || '', 16, false).toUpperCase(),
+    providerName: clean(meta.providerName || '', 64, false),
+    billsIncluded: !!meta.billsIncluded,
+    tenancyStart: clean(meta.tenancyStart || '', 20, false),
+    tenancyEnd: clean(meta.tenancyEnd || '', 20, false),
+    rooms: {},
     owner: founder.id,
     people: [founder],
     threads: [],
+    councilTax: null,
+    deposit: null,
+    rent: null,
+    chores: [],
+    contracts: [],
+    meters: [],
+    calendar: [],
+    evidenceMedia: [],
+    todos: [],
+    documents: [],
+    emergencyDesk: null,
+    accessPass: null,
+    compliance: { gasSafety: false, eicr: false, epc: false, alarms: false, howToRent: false },
     rev: 0,
   }
   rotateGroup(data)
@@ -232,6 +254,86 @@ function dueList(data, actorId) {
     .threads.filter((a) => isDueFor(a, actorId))
     .sort((a, r) => a.due - r.due)
 }
+function nextCycleDue(freq, from = Date.now()) {
+  let d = new Date(from)
+  if (freq === 'daily') d.setDate(d.getDate() + 1)
+  else if (freq === 'monthly') d.setMonth(d.getMonth() + 1)
+  else d.setDate(d.getDate() + 7)
+  return d.getTime()
+}
+function hubDueList(data, actorId) {
+  check(
+    data.people.some((a) => a.id === actorId),
+    'No flat access.',
+  )
+  let items = []
+  for (let c of data.chores || []) {
+    if (!c.archived && c.due && (c.assignee === actorId || !c.assignee))
+      items.push({
+        id: 'chore:' + c.id,
+        kind: 'chore',
+        title: c.title,
+        subtitle: c.frequency + ' • ' + (c.zone || 'Shared area'),
+        due: c.due,
+        ref: c.id,
+      })
+  }
+  if (data.rent && data.rent.nextDue) {
+    items.push({
+      id: 'rent:due',
+      kind: 'rent',
+      title: 'Rent payment (' + fmt(data.rent.amount) + ')',
+      subtitle: data.rent.frequency + ' • due day ' + data.rent.dueDay,
+      due: data.rent.nextDue,
+      ref: 'rent',
+    })
+  }
+  if (data.councilTax && data.councilTax.status !== 'exempt_confirmed' && data.councilTax.due) {
+    items.push({
+      id: 'council:due',
+      kind: 'council',
+      title: 'Council tax exemption (' + (data.councilTax.councilName || 'Local council') + ')',
+      subtitle: data.councilTax.status.replace(/_/g, ' '),
+      due: data.councilTax.due,
+      ref: 'council',
+    })
+  }
+  if (data.deposit && data.deposit.status !== 'refunded' && data.deposit.due) {
+    items.push({
+      id: 'deposit:due',
+      kind: 'deposit',
+      title: 'Deposit check (' + fmt(data.deposit.amount || 0) + ')',
+      subtitle: (data.deposit.scheme || 'Scheme') + ' • ' + data.deposit.status.replace(/_/g, ' '),
+      due: data.deposit.due,
+      ref: 'deposit',
+    })
+  }
+  for (let ev of data.calendar || []) {
+    if (ev.start && ev.start >= Date.now() - 86400000 && ['inspection', 'repair', 'council', 'rent'].includes(ev.category)) {
+      items.push({
+        id: 'cal:' + ev.id,
+        kind: 'calendar',
+        title: ev.title,
+        subtitle: ev.category + (ev.location ? ' • ' + ev.location : ''),
+        due: ev.start,
+        ref: ev.id,
+      })
+    }
+  }
+  for (let td of data.todos || []) {
+    if (!td.done && td.due) {
+      items.push({
+        id: 'todo:' + td.id,
+        kind: 'todo',
+        title: td.title,
+        subtitle: (td.priority === 'urgent' ? 'Urgent • ' : '') + (td.notes || 'Personal to-do'),
+        due: td.due,
+        ref: td.id,
+      })
+    }
+  }
+  return items.sort((a, b) => a.due - b.due)
+}
 function append(record, actor, now, eventType, fields) {
   let event = {
     id: uid(),
@@ -288,6 +390,559 @@ function act(flatIdData, actorId, command, now = Date.now(), channel = 'app') {
     flatIdData.owner = command.person
     flatIdData.rev++
     return
+  }
+  if (command.op === 'building') {
+    if (command.name) flatIdData.name = clean(command.name, 50)
+    if (command.building !== undefined) flatIdData.building = clean(command.building, 64, false)
+    if (command.flatUnit !== undefined) flatIdData.flatUnit = clean(command.flatUnit, 32, false)
+    if (command.cluster !== undefined) flatIdData.cluster = clean(command.cluster, 48, false)
+    if (command.postcode !== undefined) flatIdData.postcode = clean(command.postcode, 16, false).toUpperCase()
+    if (command.providerName !== undefined) flatIdData.providerName = clean(command.providerName, 64, false)
+    if (command.billsIncluded !== undefined) flatIdData.billsIncluded = !!command.billsIncluded
+    if (command.tenancyStart !== undefined) flatIdData.tenancyStart = clean(command.tenancyStart, 20, false)
+    if (command.tenancyEnd !== undefined) flatIdData.tenancyEnd = clean(command.tenancyEnd, 20, false)
+    if (command.room !== undefined) {
+      flatIdData.rooms = flatIdData.rooms || {}
+      let target = command.person && flatIdData.people.some((p) => p.id === command.person) ? command.person : actorId
+      flatIdData.rooms[target] = clean(command.room, 40, false)
+    }
+    let grp = flatIdData.threads.find((t) => t.kind === 'group' && !t.archived)
+    if (grp) grp.title = flatIdData.name
+    flatIdData.rev++
+    return flatIdData.id
+  }
+  if (command.op === 'council') {
+    let validStatus = ['not_started', 'gathering_docs', 'ready_to_file', 'submitted', 'exempt_confirmed']
+    let st = command.status || 'gathering_docs'
+    check(validStatus.includes(st), 'Invalid council tax status.')
+    let prev = flatIdData.councilTax || { docs: {}, history: [] }
+    let docs = { ...(prev.docs || {}), ...(command.docs && typeof command.docs === 'object' ? command.docs : {}) }
+    let dueVal = command.due ? Number(command.due) : prev.due || now + 7 * 86400000
+    let entry = {
+      at: now,
+      by: member.name,
+      status: st,
+      note: clean(command.note || 'Updated council tax filing', 280, false),
+    }
+    flatIdData.councilTax = {
+      councilId: clean(command.councilId ?? prev.councilId ?? 'newcastle', 40),
+      councilName: clean(command.councilName ?? prev.councilName ?? 'Newcastle City Council', 80),
+      university: clean(command.university ?? prev.university ?? '', 80, false),
+      courseEnd: clean(command.courseEnd ?? prev.courseEnd ?? '', 20, false),
+      renewalDate: clean(command.renewalDate ?? prev.renewalDate ?? '', 20, false),
+      courseStatus: clean(command.courseStatus ?? prev.courseStatus ?? 'active_student', 32, false),
+      studentRef: clean(command.studentRef ?? prev.studentRef ?? '', 60, false),
+      moveInDate: clean(command.moveInDate ?? prev.moveInDate ?? flatIdData.tenancyStart ?? '', 20, false),
+      previousCouncil: clean(command.previousCouncil ?? prev.previousCouncil ?? '', 80, false),
+      previousCloseoutDone:
+        command.previousCloseoutDone !== undefined ? !!command.previousCloseoutDone : !!prev.previousCloseoutDone,
+      submissionRef: clean(command.submissionRef ?? prev.submissionRef ?? '', 60, false),
+      status: st,
+      docs,
+      due: st === 'exempt_confirmed' ? null : dueVal,
+      updatedAt: now,
+      history: [...(prev.history || []).slice(-19), entry],
+    }
+    if (command.postToChat) {
+      let grp = flatIdData.threads.find((t) => t.kind === 'group' && !t.archived)
+      grp &&
+        append(grp, member, now, 'message', {
+          text:
+            'Council Tax update (' +
+            flatIdData.councilTax.councilName +
+            '): ' +
+            st.replace(/_/g, ' ') +
+            (flatIdData.councilTax.submissionRef ? ' • Ref ' + flatIdData.councilTax.submissionRef : ''),
+          quote: null,
+          channel,
+        })
+    }
+    flatIdData.rev++
+    return 'council'
+  }
+  if (command.op === 'deposit') {
+    let validStatus = [
+      'pending_protection',
+      'protected',
+      'checkout_prep',
+      'refund_requested',
+      'deduction_proposed',
+      'dispute_escalated',
+      'refunded',
+    ]
+    let prev = flatIdData.deposit || { history: [] }
+    let st = command.status || prev.status || 'protected'
+    check(validStatus.includes(st), 'Invalid deposit status.')
+    let amt =
+      command.amount !== undefined && command.amount !== ''
+        ? typeof command.amount === 'number'
+          ? command.amount
+          : pence(String(command.amount))
+        : prev.amount || 0
+    let ded =
+      command.proposedDeduction !== undefined && command.proposedDeduction !== '' && command.proposedDeduction !== '0'
+        ? typeof command.proposedDeduction === 'number'
+          ? command.proposedDeduction
+          : pence(String(command.proposedDeduction))
+        : command.proposedDeduction === '' || command.proposedDeduction === '0'
+          ? 0
+          : prev.proposedDeduction || 0
+    let entry = {
+      at: now,
+      by: member.name,
+      status: st,
+      note: clean(command.note || 'Updated deposit tracker', 280, false),
+    }
+    flatIdData.deposit = {
+      amount: amt,
+      scheme: clean(command.scheme ?? prev.scheme ?? 'DPS', 40),
+      certificateId: clean(command.certificateId ?? prev.certificateId ?? '', 64, false),
+      paidDate: clean(command.paidDate ?? prev.paidDate ?? '', 20, false),
+      protectedDate: clean(command.protectedDate ?? prev.protectedDate ?? '', 20, false),
+      prescribedInfoReceived:
+        command.prescribedInfoReceived !== undefined ? !!command.prescribedInfoReceived : !!prev.prescribedInfoReceived,
+      tenancyEnd: clean(command.tenancyEnd ?? prev.tenancyEnd ?? flatIdData.tenancyEnd ?? '', 20, false),
+      checkinInventoryDone:
+        command.checkinInventoryDone !== undefined ? !!command.checkinInventoryDone : !!prev.checkinInventoryDone,
+      checkoutInventoryDone:
+        command.checkoutInventoryDone !== undefined ? !!command.checkoutInventoryDone : !!prev.checkoutInventoryDone,
+      proposedDeduction: ded,
+      deductionReason: clean(command.deductionReason ?? prev.deductionReason ?? '', 300, false),
+      status: st,
+      due: st === 'refunded' ? null : command.due ? Number(command.due) : prev.due || now + 14 * 86400000,
+      updatedAt: now,
+      history: [...(prev.history || []).slice(-19), entry],
+    }
+    flatIdData.rev++
+    return 'deposit'
+  }
+  if (command.op === 'rent') {
+    let prev = flatIdData.rent || { payments: [] }
+    if (command.action === 'markPaid') {
+      check(prev.amount > 0, 'Configure a rent schedule first.')
+      let pay = {
+        id: uid(),
+        at: now,
+        actor: actorId,
+        name: member.name,
+        amount: prev.amount,
+        note: clean(command.note || 'Rent paid', 180, false),
+      }
+      prev.payments = [pay, ...(prev.payments || [])].slice(0, 24)
+      prev.lastPaidAt = now
+      let nextD = new Date(prev.nextDue || now)
+      if (prev.frequency === 'weekly') nextD.setDate(nextD.getDate() + 7)
+      else if (prev.frequency === 'termly') nextD.setMonth(nextD.getMonth() + 3)
+      else nextD.setMonth(nextD.getMonth() + 1)
+      prev.nextDue = nextD.getTime()
+      flatIdData.rent = prev
+      flatIdData.rev++
+      return pay.id
+    }
+    let freq = command.frequency || prev.frequency || 'monthly'
+    check(['weekly', 'monthly', 'termly'].includes(freq), 'Choose weekly, monthly, or termly.')
+    let amt =
+      command.amount !== undefined && command.amount !== ''
+        ? typeof command.amount === 'number'
+          ? command.amount
+          : pence(String(command.amount))
+        : prev.amount
+    check(amt > 0, 'Enter rent amount above zero.')
+    let dueDay = Math.min(28, Math.max(1, Number(command.dueDay || prev.dueDay || 1)))
+    let nextDue = command.nextDue ? Number(command.nextDue) : prev.nextDue || now + 7 * 86400000
+    flatIdData.rent = {
+      amount: amt,
+      frequency: freq,
+      dueDay,
+      nextDue,
+      reminderDays: Math.min(14, Math.max(1, Number(command.reminderDays || prev.reminderDays || 3))),
+      providerRef: clean(command.providerRef ?? prev.providerRef ?? '', 80, false),
+      splitMode: clean(command.splitMode ?? prev.splitMode ?? 'individual', 24),
+      payments: prev.payments || [],
+      lastPaidAt: prev.lastPaidAt || null,
+      updatedAt: now,
+    }
+    flatIdData.rev++
+    return 'rent'
+  }
+  if (command.op === 'chore') {
+    flatIdData.chores = flatIdData.chores || []
+    let action = command.action || 'create'
+    if (action === 'create') {
+      let freq = command.frequency || 'weekly'
+      check(['daily', 'weekly', 'monthly'].includes(freq), 'Choose daily, weekly, or monthly.')
+      let roster =
+        Array.isArray(command.roster) && command.roster.length
+          ? command.roster.filter((id) => flatIdData.people.some((p) => p.id === id))
+          : flatIdData.people.map((p) => p.id)
+      check(roster.length >= 1, 'Select at least one housemate.')
+      let assignee = roster.includes(command.assignee) ? command.assignee : roster[0]
+      let chore = {
+        id: uid(),
+        title: clean(command.title, 72),
+        zone: clean(command.zone || 'Shared', 40, false) || 'Shared',
+        frequency: freq,
+        roster,
+        assignee,
+        due: command.due ? Number(command.due) : nextCycleDue(freq, now),
+        completions: [],
+        streak: 0,
+        createdAt: now,
+      }
+      flatIdData.chores.unshift(chore)
+      if (command.postToChat) {
+        let grp = flatIdData.threads.find((t) => t.kind === 'group' && !t.archived)
+        let who = flatIdData.people.find((p) => p.id === assignee)?.name || 'Flatmate'
+        grp &&
+          append(grp, member, now, 'message', {
+            text:
+              'New ' +
+              freq +
+              ' chore: ' +
+              chore.title +
+              ' (' +
+              chore.zone +
+              ') — assigned to ' +
+              who +
+              '.',
+            quote: null,
+            channel,
+          })
+      }
+      flatIdData.rev++
+      return chore.id
+    }
+    if (action === 'rebalance') {
+      let ids = flatIdData.people.map((p) => p.id)
+      check(ids.length >= 1, 'No members to balance.')
+      flatIdData.chores.forEach((c, idx) => {
+        if (!c.archived) {
+          c.roster = ids
+          c.assignee = ids[idx % ids.length]
+        }
+      })
+      flatIdData.rev++
+      return 'rebalanced'
+    }
+    let chore = flatIdData.chores.find((c) => c.id === command.choreId)
+    check(chore, 'Chore not found.')
+    if (action === 'complete') {
+      let idx = chore.roster.indexOf(chore.assignee)
+      let nextAssignee = chore.roster[(idx + 1) % chore.roster.length] || chore.assignee
+      chore.completions = [
+        { at: now, actor: actorId, name: member.name, note: clean(command.note || '', 160, false) },
+        ...(chore.completions || []),
+      ].slice(0, 30)
+      chore.streak = (chore.streak || 0) + 1
+      chore.lastDoneAt = now
+      chore.assignee = nextAssignee
+      chore.due = nextCycleDue(chore.frequency, now)
+      if (command.postToChat) {
+        let grp = flatIdData.threads.find((t) => t.kind === 'group' && !t.archived)
+        let nextName = flatIdData.people.find((p) => p.id === nextAssignee)?.name || 'Flatmate'
+        grp &&
+          append(grp, member, now, 'message', {
+            text:
+              'Completed chore: ' +
+              chore.title +
+              ' (' +
+              chore.frequency +
+              '). Next up: ' +
+              nextName +
+              '.',
+            quote: null,
+            channel,
+          })
+      }
+    } else if (action === 'swap') {
+      let target = command.toPerson
+      check(
+        flatIdData.people.some((p) => p.id === target),
+        'Select a current flatmate.',
+      )
+      chore.assignee = target
+      if (!chore.roster.includes(target)) chore.roster.push(target)
+    } else if (action === 'delete') {
+      flatIdData.chores = flatIdData.chores.filter((c) => c.id !== chore.id)
+    } else {
+      throw new Error('Unsupported chore action.')
+    }
+    flatIdData.rev++
+    return chore.id
+  }
+  if (command.op === 'contract') {
+    flatIdData.contracts = flatIdData.contracts || []
+    let entry = {
+      id: uid(),
+      title: clean(command.title || 'Tenancy Agreement', 80),
+      provider: clean(command.provider || 'Property Management Team', 64, false),
+      source: clean(command.source || 'Extracted text', 64, false),
+      analyzedAt: now,
+      addedBy: member.name,
+      score: Number(command.score || 80),
+      flagCount: Number(command.flagCount || 0),
+      watchCount: Number(command.watchCount || 0),
+      summaryPlain: clean(command.summaryPlain || command.summary8yo || '', 600, false),
+      summary8yo: clean(command.summaryPlain || command.summary8yo || '', 600, false),
+      extracted: command.extracted || {},
+      dos: Array.isArray(command.dos) ? command.dos.slice(0, 12) : [],
+      donts: Array.isArray(command.donts) ? command.donts.slice(0, 12) : [],
+      accountability: Array.isArray(command.accountability) ? command.accountability.slice(0, 12) : [],
+      clauses: Array.isArray(command.clauses) ? command.clauses.slice(0, 20) : [],
+    }
+    flatIdData.contracts.unshift(entry)
+    flatIdData.contracts = flatIdData.contracts.slice(0, 10)
+    flatIdData.rev++
+    return entry.id
+  }
+  if (command.op === 'meter') {
+    flatIdData.meters = flatIdData.meters || []
+    let util = command.utility || 'electricity'
+    let stage = command.stage || 'move_in'
+    check(['electricity', 'gas', 'water'].includes(util), 'Select electricity, gas, or water.')
+    check(['move_in', 'monthly', 'move_out'].includes(stage), 'Select move-in, monthly, or move-out.')
+    let item = {
+      id: uid(),
+      at: now,
+      actor: actorId,
+      name: member.name,
+      utility: util,
+      stage,
+      reading: clean(command.reading, 32),
+      note: clean(command.note || '', 240, false),
+      ...imageFields(command.photo),
+    }
+    item.hash = hash(JSON.stringify({ utility: item.utility, stage: item.stage, reading: item.reading, at: item.at, actor: item.actor }))
+    flatIdData.meters.unshift(item)
+    flatIdData.meters = flatIdData.meters.slice(0, 60)
+    flatIdData.rev++
+    return item.id
+  }
+  if (command.op === 'compliance') {
+    flatIdData.compliance = {
+      ...(flatIdData.compliance || {}),
+      gasSafety: !!command.gasSafety,
+      eicr: !!command.eicr,
+      epc: !!command.epc,
+      alarms: !!command.alarms,
+      howToRent: !!command.howToRent,
+      updatedAt: now,
+    }
+    flatIdData.rev++
+    return 'compliance'
+  }
+  if (command.op === 'emergency') {
+    flatIdData.emergencyDesk = {
+      providerId: clean(command.providerId || 'custom', 40),
+      name: clean(command.name || flatIdData.providerName || 'Management Desk', 80),
+      officePhone: clean(command.officePhone || '', 24, false),
+      onsitePhone: clean(command.onsitePhone || '', 24, false),
+      lockoutPhone: clean(command.lockoutPhone || '', 24, false),
+      email: clean(command.email || '', 120, false),
+      portal: clean(command.portal || '', 180, false),
+      officeHours: clean(command.officeHours || '', 160, false),
+      lockoutCost: clean(command.lockoutCost || '', 180, false),
+      lockoutObligations: clean(command.lockoutObligations || '', 400, false),
+      updatedAt: now,
+    }
+    flatIdData.rev++
+    return 'emergency'
+  }
+  if (command.op === 'calendar') {
+    flatIdData.calendar = flatIdData.calendar || []
+    let action = command.action || 'add'
+    if (action === 'delete') {
+      flatIdData.calendar = flatIdData.calendar.filter((e) => e.id !== command.eventId)
+      flatIdData.rev++
+      return command.eventId
+    }
+    if (action === 'importBatch' && Array.isArray(command.events)) {
+      let added = 0
+      for (let ev of command.events.slice(0, 60)) {
+        if (!ev.title || !ev.start) continue
+        flatIdData.calendar.push({
+          id: uid(),
+          title: clean(ev.title, 80),
+          category: ['inspection', 'repair', 'rent', 'council', 'uni', 'other'].includes(ev.category) ? ev.category : 'uni',
+          start: Number(ev.start),
+          end: Number(ev.end || Number(ev.start) + 3600000),
+          location: clean(ev.location || '', 80, false),
+          notes: clean(ev.notes || '', 240, false),
+          source: clean(ev.source || 'ics', 20, false),
+          addedBy: member.name,
+        })
+        added++
+      }
+      flatIdData.calendar.sort((a, b) => a.start - b.start)
+      flatIdData.calendar = flatIdData.calendar.slice(0, 120)
+      flatIdData.rev++
+      return String(added)
+    }
+    let start = Number(command.start)
+    check(Number.isSafeInteger(start) && start > 0, 'Choose a valid event date and time.')
+    let cat = ['inspection', 'repair', 'rent', 'council', 'uni', 'other'].includes(command.category)
+      ? command.category
+      : 'inspection'
+    let ev = {
+      id: uid(),
+      title: clean(command.title, 80),
+      category: cat,
+      start,
+      end: Number(command.end || start + 3600000),
+      location: clean(command.location || flatIdData.flatUnit || flatIdData.name, 80, false),
+      notes: clean(command.notes || '', 240, false),
+      source: 'flatloop',
+      addedBy: member.name,
+    }
+    flatIdData.calendar.push(ev)
+    flatIdData.calendar.sort((a, b) => a.start - b.start)
+    if (command.postToChat) {
+      let grp = flatIdData.threads.find((t) => t.kind === 'group' && !t.archived)
+      grp &&
+        append(grp, member, now, 'message', {
+          text:
+            'Calendar scheduled (' +
+            cat.toUpperCase() +
+            '): ' +
+            ev.title +
+            ' on ' +
+            new Date(ev.start).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }),
+          quote: null,
+          channel,
+        })
+    }
+    flatIdData.rev++
+    return ev.id
+  }
+  if (command.op === 'accessPass') {
+    let prev = flatIdData.accessPass || {}
+    flatIdData.accessPass = {
+      cardLabel: clean(command.cardLabel ?? prev.cardLabel ?? (flatIdData.flatUnit || 'Room Access Pass'), 60),
+      cardUid: clean(command.cardUid ?? prev.cardUid ?? '', 48, false),
+      qrPayload: clean(command.qrPayload ?? prev.qrPayload ?? '', 180, false),
+      intercomPin: clean(command.intercomPin ?? prev.intercomPin ?? '', 24, false),
+      biometricRequired:
+        command.biometricRequired !== undefined ? !!command.biometricRequired : prev.biometricRequired !== false,
+      bleTagName: clean(command.bleTagName ?? prev.bleTagName ?? '', 48, false),
+      proximityAlertMeters: Math.min(10, Math.max(1, Number(command.proximityAlertMeters || prev.proximityAlertMeters || 4))),
+      spareKeyHolder: clean(command.spareKeyHolder ?? prev.spareKeyHolder ?? '', 80, false),
+      lastKeyPing: command.ping ? now : prev.lastKeyPing || null,
+      updatedAt: now,
+    }
+    flatIdData.rev++
+    return 'accessPass'
+  }
+  if (command.op === 'todo') {
+    flatIdData.todos = flatIdData.todos || []
+    let action = command.action || 'create'
+    if (action === 'create') {
+      let item = {
+        id: uid(),
+        title: clean(command.title, 120),
+        notes: clean(command.notes || '', 300, false),
+        priority: command.priority === 'urgent' ? 'urgent' : 'normal',
+        due: command.due ? Number(command.due) : null,
+        done: false,
+        actor: actorId,
+        createdAt: now,
+        updatedAt: now,
+      }
+      flatIdData.todos.unshift(item)
+      flatIdData.todos = flatIdData.todos.slice(0, 100)
+      flatIdData.rev++
+      return item.id
+    }
+    let idx = flatIdData.todos.findIndex((t) => t.id === command.todoId)
+    check(idx !== -1, 'To-do item not found.')
+    let item = flatIdData.todos[idx]
+    if (action === 'toggle') {
+      item.done = command.done !== undefined ? !!command.done : !item.done
+      item.updatedAt = now
+    } else if (action === 'update') {
+      if (command.title !== undefined) item.title = clean(command.title, 120)
+      if (command.notes !== undefined) item.notes = clean(command.notes, 300, false)
+      if (command.priority !== undefined) item.priority = command.priority === 'urgent' ? 'urgent' : 'normal'
+      if (command.due !== undefined) item.due = command.due ? Number(command.due) : null
+      if (command.done !== undefined) item.done = !!command.done
+      item.updatedAt = now
+    } else if (action === 'delete') {
+      flatIdData.todos.splice(idx, 1)
+    } else {
+      throw new Error('Unsupported to-do action.')
+    }
+    flatIdData.rev++
+    return item.id
+  }
+  if (command.op === 'document') {
+    flatIdData.documents = flatIdData.documents || []
+    let action = command.action || 'add'
+    if (action === 'delete') {
+      flatIdData.documents = flatIdData.documents.filter((d) => d.id !== command.docId)
+      flatIdData.rev++
+      return command.docId
+    }
+    let doc = {
+      id: uid(),
+      title: clean(command.title, 90),
+      category: clean(command.category || 'submission', 32),
+      target: clean(command.target || 'Council / Landlord', 64, false),
+      fileName: clean(command.fileName || '', 96, false),
+      mimeType: clean(command.mimeType || 'application/octet-stream', 64, false),
+      amountPence: Number(command.amountPence || 0),
+      dueDate: clean(command.dueDate || '', 24, false),
+      notes: clean(command.notes || '', 300, false),
+      sha256: clean(command.sha256 || hash(actorId + ':' + now + ':' + command.title), 64),
+      ...imageFields(command.photo),
+      actor: actorId,
+      name: member.name,
+      at: now,
+    }
+    flatIdData.documents.unshift(doc)
+    flatIdData.documents = flatIdData.documents.slice(0, 60)
+    flatIdData.rev++
+    return doc.id
+  }
+  if (command.op === 'evidence') {
+    flatIdData.evidenceMedia = flatIdData.evidenceMedia || []
+    let scope = ['private_flat', 'shared_space'].includes(command.scope) ? command.scope : 'private_flat'
+    let mediaType = ['video', 'image'].includes(command.mediaType) ? command.mediaType : 'video'
+    let item = {
+      id: uid(),
+      at: now,
+      actor: actorId,
+      name: member.name,
+      scope,
+      mediaType,
+      title: clean(command.title, 72),
+      room: clean(command.room || 'Flat', 48, false),
+      notes: clean(command.notes || '', 300, false),
+      durationSec: Number(command.durationSec || 0),
+      sha256: clean(command.sha256 || hash(member.id + ':' + now + ':' + command.title), 64),
+      sharedToChat: !!command.postToChat,
+    }
+    flatIdData.evidenceMedia.unshift(item)
+    flatIdData.evidenceMedia = flatIdData.evidenceMedia.slice(0, 40)
+    if (command.postToChat) {
+      let grp = flatIdData.threads.find((t) => t.kind === 'group' && !t.archived)
+      grp &&
+        append(grp, member, now, 'message', {
+          text:
+            'Evidence logged (' +
+            (mediaType === 'video' ? 'Video ' + item.durationSec + 's' : 'Photo') +
+            ' • ' +
+            item.room +
+            '): ' +
+            item.title +
+            (item.notes ? ' — ' + item.notes : '') +
+            ' [SHA-256: ' +
+            item.sha256.slice(0, 12) +
+            ']',
+          quote: null,
+          channel,
+        })
+    }
+    flatIdData.rev++
+    return item.id
   }
   let record
   if (command.op === 'create') {
@@ -609,6 +1264,8 @@ export {
   closed,
   isDueFor,
   dueList,
+  hubDueList,
+  nextCycleDue,
   append,
   verify,
   imageFields,

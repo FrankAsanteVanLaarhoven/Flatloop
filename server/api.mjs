@@ -40,6 +40,17 @@ export function service(path, env, channels = providers(env)) {
         directives: {
           'img-src': ["'self'", 'data:', 'blob:'],
           'font-src': ["'self'", 'data:'],
+          'media-src': ["'self'", 'data:', 'blob:'],
+          'worker-src': ["'self'", 'blob:'],
+          'script-src': ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net'],
+          'connect-src': [
+            "'self'",
+            'https://cdn.jsdelivr.net',
+            'https://huggingface.co',
+            'https://*.huggingface.co',
+            'https://cdn-lfs-us-1.hf.co',
+            'https://cdn-lfs.hf.co',
+          ],
           'upgrade-insecure-requests': null,
         },
       },
@@ -70,6 +81,7 @@ export function service(path, env, channels = providers(env)) {
       sms: channels.sms,
       dev: channels.dev,
       model: channels.model,
+      tts: !!channels.tts,
       oidc: sso.enabled,
       wa: channels.wa,
       waNumber: channels.wa ? e.META_PUBLIC_NUMBER : null,
@@ -162,8 +174,37 @@ export function service(path, env, channels = providers(env)) {
     check(q.body.consent === true, 'Review the data sharing prompt first.')
     r.json(await suggest(q.body.note, e))
   })
+  app.post('/api/voice/speak', throttle(20), async (q, r) => {
+    check(channels.tts, 'Self-hosted neural TTS not configured.')
+    const out = await channels.speak(q.body.text, q.body.voice)
+    r.type(out.contentType).send(out.audio)
+  })
   app.use('/api', (q, r) => r.status(404).json({ error: 'Route unavailable.' }))
+  app.get('/documents', (q, r) => r.sendFile(fileURLToPath(new URL('../public/index.html', import.meta.url))))
   app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url)), { etag: false }))
+  app.use((q, r) => {
+    r.status(404).type('html').send(`<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
+<meta name="robots" content="noindex" />
+<title>404 — Page not found • Flatloop</title>
+<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+<main id="root" class="welcome">
+  <section class="welcomeBox">
+    <div class="brand">Flatloop</div>
+    <h1>Page not found (404)</h1>
+    <p class="muted">This Flatloop address does not exist or the link has moved.</p>
+    <a class="primary wide" href="/" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none">Return to Flatloop</a>
+  </section>
+</main>
+</body>
+</html>`)
+  })
   app.use((err, q, r, next) => {
     const msg =
       err.constructor === Error && err.message.length <= 140 && !err.code

@@ -1,10 +1,14 @@
 import { mkdirSync } from 'node:fs'
 import { service } from './api.mjs'
 process.umask(0o077)
-mkdirSync('data', { recursive: true })
+const dataDir = process.env.DATA_DIR || 'data'
+mkdirSync(dataDir, { recursive: true })
 const port = Number(process.env.PORT || 4040),
-  host = process.env.LOCAL_OTP === '1' ? '127.0.0.1' : process.env.HOST || '127.0.0.1'
-const { app, db } = service('data/flatloop.sqlite', {
+  host =
+    process.env.LOCAL_OTP === '1' && process.env.CONTAINER_LOOPBACK_PORT !== '1'
+      ? '127.0.0.1'
+      : process.env.HOST || '127.0.0.1'
+const { app, db } = service(`${dataDir}/flatloop.sqlite`, {
   ...process.env,
   PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN || 'http://127.0.0.1:' + port,
 })

@@ -1,0 +1,25 @@
+services:
+  flatloop:
+    build: .
+    container_name: flatloop-server
+    ports:
+      - '127.0.0.1:4040:4040'
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      PORT: 4040
+      PUBLIC_ORIGIN: http://127.0.0.1:4040
+      LOCAL_OTP: '1'
+      CONTAINER_LOOPBACK_PORT: '1'
+      DATA_DIR: /srv/flatloop/data
+    volumes:
+      - flatloop_data:/srv/flatloop/data
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4040/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  flatloop_data:

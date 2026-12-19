@@ -35,7 +35,8 @@ export function providers(e) {
   const dev = e.LOCAL_OTP === '1' && e.NODE_ENV !== 'production',
     email = !!(e.SMTP_URL && e.MAIL_FROM),
     sms = !!(e.TWILIO_SID && e.TWILIO_AUTH && e.TWILIO_FROM),
-    model = !!e.OPENAI_API_KEY
+    model = !!e.OPENAI_API_KEY,
+    tts = !!e.TTS_URL
   const wa = !!(
     e.META_TOKEN &&
     e.META_NUMBER_ID &&
@@ -92,7 +93,31 @@ export function providers(e) {
     if (dev) return console.log('Local demo code for ' + to + ' — ' + code)
     await send(to, 'Your Flatloop sign-in code is ' + code + '. It expires in 10 minutes. Do not share it.')
   }
-  return { dev, email, sms, model, wa, send, whats, otp }
+  async function speak(text, voice = e.TTS_VOICE || 'bf_emma') {
+    check(tts, 'Self-hosted neural TTS not configured.')
+    const cleanText = clean(text, 900)
+    const r = await fetch(e.TTS_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(e.TTS_KEY ? { Authorization: 'Bearer ' + e.TTS_KEY } : {}),
+      },
+      body: JSON.stringify({
+        model: e.TTS_MODEL || 'kokoro',
+        input: cleanText,
+        voice,
+        response_format: 'mp3',
+      }),
+      signal: AbortSignal.timeout(20000),
+      redirect: 'error',
+    })
+    check(r.ok, 'Neural TTS service unavailable.')
+    return {
+      contentType: r.headers.get('content-type') || 'audio/mpeg',
+      audio: Buffer.from(await r.arrayBuffer()),
+    }
+  }
+  return { dev, email, sms, model, tts, wa, send, whats, otp, speak }
 }
 const shape = z
   .object({

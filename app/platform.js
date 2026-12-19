@@ -165,7 +165,7 @@ async function exportCase(record, seal) {
       })
       .join(''),
     documentText =
-      `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file:"><title>Flatloop | Case record</title><style>body{font:16px/1.55 system-ui;color:#193932;margin:5% auto;max-width:760px;padding:20px}article{padding:18px 0;border-top:1px solid #bbb;break-inside:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere}small{display:block;color:#43665e;overflow-wrap:anywhere}img{max-width:100%;max-height:340px}h1{overflow-wrap:anywhere}</style><b>FLATLOOP / ` +
+      `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file:"><title>Flatloop | Case record</title><style>body{font:16px/1.55 system-ui;color:#0f172a;margin:5% auto;max-width:760px;padding:20px}article{padding:18px 0;border-top:1px solid #cbd5e1;break-inside:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere}small{display:block;color:#475569;overflow-wrap:anywhere}img{max-width:100%;max-height:340px}h1{overflow-wrap:anywhere}</style><b>FLATLOOP / ` +
       escapeHtml(record.kind.toUpperCase()) +
       '</b><h1>' +
       escapeHtml(record.title) +
