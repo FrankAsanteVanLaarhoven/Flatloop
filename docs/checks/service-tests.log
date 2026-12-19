@@ -1,0 +1,36 @@
+✔ 01. Sample isolates the reporter’s dispute (19.770475ms)
+✔ 02. A repair claim is distinct from resident confirmation and recurrence (5.050265ms)
+✔ 03. Another account can challenge a fix once and cannot close it (4.478089ms)
+✔ 04. Private repair cannot be linked to a flat group or messaged by another member (8.452151ms)
+✔ 05. New member sees a new group without prior conversations (14.665007ms)
+✔ 06. Read marks are monotone, reactions leave the evidence intact (4.22212ms)
+✔ 07. Stale stages, wrong owner and invalid transitions fail (9.401997ms)
+✔ 08. Dispute references the selected evidence head and summary omits details (20.466304ms)
+✔ 09. Reject invalid images and changed event content (12.792496ms)
+✔ 10. Exact pence, strict input and deterministic ties (2.198704ms)
+✔ 11. 5,000 weighted splits conserve all pence and respect zero weights (288.158572ms)
+✔ 12. Separate payer and collector must agree (6.514242ms)
+✔ 13. Membership mismatch prevents a silent bill reallocation (6.701289ms)
+✔ 14. Phone normalisation, verification scope, attempt limit and replay (33.395871ms)
+✔ 15. Invite spent, command retry deduplication and move-out snapshot (19.791064ms)
+✔ 16. Signed export rejects truncation, forged statements and wrong JPEG bytes (20.36294ms)
+✔ 17. Only opted-in people receive due checks, attempts deduplicate even on ambiguity (25.799277ms)
+✔ 18. Model outputs are proposals and cannot add commands or invent bill values (15.038459ms)
+✔ 19. WhatsApp signatures bind the exact incoming bytes (4.990732ms)
+✔ 20. Phone-bound Flow creates a private issue once and STOP invalidates outstanding tokens (18.27176ms)
+✔ 21. HTTP origin, bearer authority, logout and webhook checks (208.599251ms)
+✔ 22. One-use provider cannot read, resolve or postpone the issue (22.536147ms)
+✔ 23. Replacing, revoking or advancing invalidates earlier provider links (3.306404ms)
+✔ 24. A restart preserves signed records and refuses silent signing-key replacement (8.899823ms)
+✔ 25. Mock university ID exchange checks PKCE, claim, nonce and one-use poll secret (97.416142ms)
+✔ 26. No attempt after confirmation, including after a follow-up scan (25.711117ms)
+✔ 27. 100 due fixture events result in exactly one attempted delivery each across scans (364.708797ms)
+✔ 28. Verified callback accepts the destination number only and ignores a duplicate (39.925035ms)
+ℹ tests 28
+ℹ suites 0
+ℹ pass 28
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2472.321463

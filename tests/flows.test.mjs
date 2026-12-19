@@ -1,0 +1,566 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as path } from 'node:path'
+import { sample } from '../app/sample.js'
+import {
+  act,
+  home,
+  join,
+  view,
+  verify,
+  threadFor,
+  uid,
+  allocate,
+  pence,
+  brief,
+  routes,
+  dueList,
+  hash,
+  emergency,
+} from '../shared/core.mjs'
+import { service } from '../server/api.mjs'
+import { storage } from '../server/store.mjs'
+import { destination, suggest, signature } from '../server/channels.mjs'
+import { checkPack } from '../scripts/verify.mjs'
+const now = () => Date.now(),
+  due = () => now() + 3600000
+const caseInput = (data = {}) => ({
+  op: 'create',
+  kind: 'repair',
+  route: routes[0],
+  title: 'Tap',
+  room: 'Kitchen',
+  text: 'Private content',
+  due: due(),
+  ...data,
+})
+const cmd = (command) => ({ key: uid(), command })
+function demo() {
+  const { h } = sample()
+  const tid = (kind) => h.threads.find((t) => t.kind === kind)
+  const repair = tid('repair'),
+    dispute = tid('dispute'),
+    bill = tid('bill'),
+    group = tid('group')
+  const change = (record, next, actor = 'a') =>
+    act(h, actor, {
+      op: 'advance',
+      id: record.id,
+      expected: record.events.length,
+      next,
+      text: 'Witnessed',
+      due: due(),
+    })
+  return { h, repair, dispute, bill, group, change }
+}
+function fixture(t, custom = {}, filename = ':memory:') {
+  let code
+  const channels = {
+    dev: true,
+    otp: async (a, c) => {
+      code = c
+    },
+    email: true,
+    wa: true,
+    send: async () => uid(),
+    ...custom,
+  }
+  const db = storage(filename, channels, {
+    PUBLIC_ORIGIN: 'https://flat.example',
+    META_FLOW_ID: '123',
+    SUPPORT_EMAIL: 'support@example.org',
+  })
+  t.after(() => db.close())
+  function add(name) {
+    return db.auth(db.identify('email', name + '@example.org', name, null).token)
+  }
+  const a = add('alex'),
+    b = add('maya'),
+    id = db.create(a, { name: 'Test home' }).id
+  const invite = db.invite(a, id).code
+  db.create(b, { invite })
+  const run = (command, actor = a) => db.execute(actor, id, cmd(command)).id
+  const topic = (tid, actor = a) => threadFor(db.flat(id, actor), tid, actor)
+  function reported() {
+    const thread = run(caseInput())
+    run({ op: 'advance', id: thread, next: 'reported', text: 'Email sent', expected: 1, due: due() })
+    return thread
+  }
+  const issue = (thread) => db.issue(a, id, { thread }).url.split('#')[1]
+  return { a, b, db, id, add, invite, run, topic, code: () => code, reported, issue }
+}
+test('01. Sample isolates the reporter’s dispute', () => {
+  const { h, dispute } = demo()
+  assert.ok(view(h, 'a').threads.includes(dispute))
+  assert.ok(!view(h, 'b').threads.includes(dispute))
+  assert.throws(() => threadFor(h, dispute.id, 'b'))
+})
+test('02. A repair claim is distinct from resident confirmation and recurrence', () => {
+  const { repair, change, h } = demo()
+  change(repair, 'claimed')
+  assert.equal(repair.state, 'claimed')
+  assert.ok(repair.due)
+  change(repair, 'confirmed')
+  assert.equal(repair.due, null)
+  assert.ok(!dueList(h, 'a').includes(repair))
+  change(repair, 'reopened')
+  assert.ok(dueList(h, 'a').includes(repair))
+  assert.ok(verify(repair.events))
+})
+test('03. Another account can challenge a fix once and cannot close it', () => {
+  const { repair, change, h } = demo()
+  change(repair, 'claimed')
+  assert.throws(() => change(repair, 'confirmed', 'b'))
+  const observe = (actor, verdict) =>
+    act(h, actor, { op: 'observe', id: repair.id, expected: repair.events.length, verdict, text: 'Tested' })
+  observe('b', 'looks fixed')
+  assert.throws(() => observe('b', 'still faulty'))
+  change(repair, 'confirmed')
+  observe('c', 'still faulty')
+  assert.equal(repair.state, 'reopened')
+})
+test('04. Private repair cannot be linked to a flat group or messaged by another member', () => {
+  const { group, h } = demo(),
+    id = act(h, 'a', caseInput())
+  assert.throws(() => act(h, 'a', { op: 'reference', id: group.id, link: id }))
+  assert.throws(() => act(h, 'b', { op: 'message', id, text: 'no' }))
+})
+test('05. New member sees a new group without prior conversations', () => {
+  const { h, group } = demo()
+  join(h, { id: 'new', name: 'New resident' })
+  assert.equal(group.archived, true)
+  assert.deepEqual(
+    view(h, 'new').threads.map((t) => t.events.length),
+    [0],
+  )
+})
+test('06. Read marks are monotone, reactions leave the evidence intact', () => {
+  const { group, h } = demo(),
+    before = JSON.stringify(group.events),
+    event = group.events[0].id
+  for (const seq of [group.events.length, 0]) act(h, 'a', { op: 'seen', id: group.id, seq })
+  for (let i = 0; i < 2; i++) act(h, 'a', { op: 'react', id: group.id, event, emoji: '👍' })
+  assert.equal(group.seen.a, group.events.length)
+  assert.deepEqual(group.reactions[event], {})
+  assert.equal(JSON.stringify(group.events), before)
+})
+test('07. Stale stages, wrong owner and invalid transitions fail', () => {
+  const { repair, change, h } = demo()
+  assert.throws(() => change(repair, 'confirmed'))
+  assert.throws(() => change(repair, 'claimed', 'b'))
+  assert.throws(() =>
+    act(h, 'a', { op: 'advance', id: repair.id, next: 'claimed', text: 'claim', expected: 1, due: due() }),
+  )
+})
+test('08. Dispute references the selected evidence head and summary omits details', () => {
+  const { h, repair } = demo(),
+    tid = act(h, 'a', caseInput({ kind: 'dispute', link: repair.id, remedy: 'Repair' }))
+  const t = threadFor(h, tid, 'a')
+  assert.equal(t.sourceHead, repair.events.at(-1).hash)
+  assert.equal(t.events.length, 1)
+  assert.ok(!brief(t).includes('Private content'))
+  assert.deepEqual(t.members, ['a'])
+})
+test('09. Reject invalid images and changed event content', () => {
+  const { h, repair } = demo()
+  assert.throws(() => act(h, 'a', caseInput({ photo: 'not an image' })))
+  repair.events[0].text += 'extra'
+  assert.equal(verify(repair.events), false)
+})
+test('10. Exact pence, strict input and deterministic ties', () => {
+  assert.equal(pence('43.03'), 4303)
+  assert.deepEqual(allocate(7999, [1, 1, 1]), [2667, 2666, 2666])
+  for (const input of ['0', '-3', '1.222', '1e5', '£123']) assert.throws(() => pence(input))
+  assert.throws(() => allocate(10, [1, 0]))
+})
+test('11. 5,000 weighted splits conserve all pence and respect zero weights', () => {
+  let state = 7919
+  const random = () => (state = (state * 16807) % 2147483647)
+  for (let i = 0; i < 5000; i++) {
+    const weights = Array.from({ length: 2 + (random() % 19) }, () => random() % 367)
+    weights[0] = 1
+    weights[1] = 1
+    const total = 9000 + (random() % 500000),
+      shares = allocate(total, weights)
+    assert.equal(
+      shares.reduce((a, b) => a + b),
+      total,
+    )
+    const sum = weights.reduce((a, b) => a + b)
+    for (const [j, v] of shares.entries()) assert.ok(Math.abs(v - (total * weights[j]) / sum) < 1)
+  }
+})
+test('12. Separate payer and collector must agree', () => {
+  const { h, bill } = demo()
+  const pay = (actor, next) =>
+    act(h, actor, {
+      op: 'share',
+      id: bill.id,
+      person: 'a',
+      next,
+      expected: bill.events.length,
+      text: 'Payment',
+    })
+  pay('a', 'disputed')
+  assert.ok(!dueList(h, 'a').includes(bill))
+  pay('a', 'owed')
+  pay('a', 'sent')
+  assert.throws(() => pay('a', 'received'))
+  pay('b', 'received')
+  assert.equal(bill.shares.find((s) => s.id === 'a').state, 'received')
+})
+test('13. Membership mismatch prevents a silent bill reallocation', () => {
+  const { h } = demo()
+  assert.throws(() =>
+    act(h, 'a', caseInput({ kind: 'bill', weights: [1, 1, 1, 1], roster: 'b,c,d,a', amount: '99.99' })),
+  )
+})
+test('14. Phone normalisation, verification scope, attempt limit and replay', async (t) => {
+  const { a, db, code } = fixture(t),
+    addr = '07700900090'
+  assert.equal(destination(addr), '+447700900090')
+  await db.request(addr, a)
+  const correct = code()
+  assert.throws(() => db.verifyOtp({ addr, code: correct }))
+  db.verifyOtp({ addr, code: correct }, a)
+  assert.throws(() => db.verifyOtp({ addr, code: correct }, a))
+  const other = 'other@example.org'
+  await db.request(other)
+  for (let i = 0; i < 5; i++) assert.throws(() => db.verifyOtp({ addr: other, code: '000000', name: 'x' }))
+  assert.throws(() => db.verifyOtp({ addr: other, code: code(), name: 'x' }))
+})
+test('15. Invite spent, command retry deduplication and move-out snapshot', (t) => {
+  const { db, a, b, id, invite, add, run } = fixture(t)
+  assert.throws(() => db.create(add('other'), { invite }))
+  const request = cmd(caseInput()),
+    tid = db.execute(b, id, request).id
+  assert.equal(db.execute(b, id, request).id, tid)
+  assert.throws(() => db.execute(b, id, { ...request, command: caseInput({ title: 'changed' }) }))
+  run({ op: 'remove', person: b })
+  assert.throws(() => db.flat(id, b))
+  assert.ok(db.get('archive', b + ':' + tid).seal)
+  assert.equal(db.get('archive', a + ':' + tid), null)
+})
+test('16. Signed export rejects truncation, forged statements and wrong JPEG bytes', (t) => {
+  const { db, reported, topic, run } = fixture(t)
+  const id = reported(),
+    photo = Buffer.from([255, 216, 255, 225, 1, 2, 3, 4, 255, 217])
+  run({ op: 'message', id, photo: 'data:image/jpeg;base64,' + photo.toString('base64') })
+  const record = topic(id),
+    seal = db.seal(record),
+    pack = { 'photo-3.jpg': photo }
+  assert.ok(checkPack(record.events, seal, pack, db.publicKey))
+  assert.throws(() => checkPack(record.events.slice(0, -1), seal, pack, db.publicKey))
+  assert.throws(() => checkPack(record.events, seal, { 'photo-3.jpg': Buffer.alloc(5) }, db.publicKey))
+  record.events[0].text = 'forged'
+  assert.throws(() => checkPack(record.events, seal, pack, db.publicKey))
+})
+test('17. Only opted-in people receive due checks, attempts deduplicate even on ambiguity', async (t) => {
+  let count = 0
+  const { db, a, run } = fixture(t, {
+    send: async () => {
+      count++
+      throw Error()
+    },
+  })
+  run(caseInput())
+  const then = now() + 7200000
+  await db.monitor(then)
+  assert.equal(count, 0)
+  db.prefs(a, { email: true })
+  await Promise.all([db.monitor(then), db.monitor(then)])
+  assert.equal(count, 1)
+  assert.equal(db.me(a).deliveries[0].stage, 'failed or unknown')
+})
+test('18. Model outputs are proposals and cannot add commands or invent bill values', async () => {
+  const config = { OPENAI_API_KEY: 'dummy' },
+    text = 'Bill £29.55'
+  const reply = (payload) => async () => ({
+    status: 'completed',
+    output: [{ content: [{ type: 'output_text', text: JSON.stringify(payload) }] }],
+  })
+  const proposal = { kind: 'bill', title: 'Utility', room: '', remedy: '', amount: '9.55' }
+  assert.equal((await suggest(text, config, reply(proposal))).amount, '')
+  assert.match((await suggest(text, config, reply({ ...proposal, send: true }))).via, /Local rules/)
+  let called = false
+  const hazard = 'Gas leak now'
+  assert.ok(emergency(hazard))
+  await suggest(hazard, config, async () => {
+    called = true
+  })
+  assert.equal(called, false)
+})
+test('19. WhatsApp signatures bind the exact incoming bytes', () => {
+  const bytes = Buffer.from('{"field":"value"}'),
+    key = 'test-only',
+    header = 'sha256=' + createHmac('sha256', key).update(bytes).digest('hex')
+  assert.ok(signature(bytes, header, key))
+  assert.ok(!signature(Buffer.from('other'), header, key))
+  assert.ok(!signature(bytes, header, ''))
+  assert.ok(!signature(bytes, 'x', key))
+})
+test('20. Phone-bound Flow creates a private issue once and STOP invalidates outstanding tokens', async (t) => {
+  const messages = [],
+    { a, b, id, db } = fixture(t, { whats: async (_, m) => messages.push(m) })
+  const from = '447700900002'
+  db.identify('phone', '+' + from, '', a)
+  db.prefs(a, { wa: true, waHome: id })
+  const request = () => db.inbound({ from, id: uid(), text: { body: 'REPAIR' } })
+  await request()
+  const submit = () => {
+    const flow_token = messages.at(-1).interactive.action.parameters.flow_token
+    return () =>
+      db.inbound({
+        id: uid(),
+        from,
+        interactive: {
+          type: 'nfm_reply',
+          nfm_reply: {
+            response_json: JSON.stringify({
+              flow_token,
+              title: 'Damp',
+              room: 'Bath',
+              details: 'Visible mark',
+            }),
+          },
+        },
+      })
+  }
+  const first = submit()
+  await first()
+  await first()
+  const count = (who) => view(db.flat(id, who), who).threads.filter((s) => s.kind === 'repair').length
+  assert.equal(count(a), 1)
+  assert.equal(count(b), 0)
+  await request()
+  const later = submit()
+  await db.inbound({ from, id: uid(), text: { body: 'STOP' } })
+  await later()
+  assert.equal(count(a), 1)
+  assert.equal(db.me(a).user.prefs.wa, false)
+})
+test('21. HTTP origin, bearer authority, logout and webhook checks', async (t) => {
+  const { app, db } = service(':memory:', { META_SECRET: 'secret', META_NUMBER_ID: '123' }, { wa: true })
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((r) => server.once('listening', r))
+  t.after(() => {
+    server.close()
+    db.close()
+  })
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/'
+  const token = db.identify('email', 'user@example.org', 'User', null).token,
+    auth = { authorization: 'Bearer ' + token }
+  assert.equal((await fetch(api + 'me')).status, 401)
+  assert.equal(
+    (await fetch(api + 'config', { headers: { origin: 'https://invalid.example' } })).status,
+    403,
+  )
+  assert.equal((await fetch(api + 'me', { headers: auth })).status, 200)
+  const body = { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: '{}' }
+  assert.equal((await fetch(api + 'whatsapp', body)).status, 403)
+  assert.equal((await fetch(api + 'logout', body)).status, 200)
+  assert.equal((await fetch(api + 'me', { headers: auth })).status, 401)
+})
+test('22. One-use provider cannot read, resolve or postpone the issue', (t) => {
+  const { db, reported, issue, topic } = fixture(t),
+    thread = reported(),
+    key = issue(thread),
+    before = topic(thread).due
+  assert.deepEqual(db.reply({ key }), { options: ['acknowledged', 'booked', 'claimed'] })
+  assert.throws(() => db.reply({ key, next: 'confirmed', text: 'No' }, true))
+  db.reply({ key, next: 'claimed', text: 'Visit complete' }, true)
+  assert.throws(() => db.reply({ key }))
+  assert.equal(topic(thread).state, 'claimed')
+  assert.equal(topic(thread).due, before)
+})
+test('23. Replacing, revoking or advancing invalidates earlier provider links', (t) => {
+  const { db, reported, issue, run, a, id } = fixture(t),
+    thread = reported(),
+    key = issue(thread),
+    second = issue(thread)
+  assert.throws(() => db.reply({ key }))
+  db.issue(a, id, { thread, revoke: true })
+  assert.throws(() => db.reply({ key: second }))
+  const final = issue(thread)
+  run({ id: thread, op: 'advance', expected: 2, next: 'booked', due: due(), text: 'Booked' })
+  assert.throws(() => db.reply({ key: final }))
+})
+test('24. A restart preserves signed records and refuses silent signing-key replacement', () => {
+  const dir = mkdtempSync(path(tmpdir(), 'flatloop-')),
+    file = path(dir, 'data.sqlite')
+  let db = storage(file, {})
+  const user = db.auth(db.identify('email', 'a@example.org', 'Alex', null).token),
+    id = db.create(user, { name: 'Demo' }).id
+  const tid = db.execute(user, id, cmd(caseInput())).id,
+    publicKey = db.publicKey
+  db.close()
+  db = storage(file, {})
+  const record = threadFor(db.flat(id, user), tid, user)
+  assert.equal(db.publicKey, publicKey)
+  assert.ok(checkPack(record.events, db.seal(record), {}, publicKey))
+  db.close()
+  rmSync(file + '.ed25519')
+  assert.throws(() => storage(file, {}))
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('25. Mock university ID exchange checks PKCE, claim, nonce and one-use poll secret', async (t) => {
+  const { campus } = await import('../server/oidc.mjs')
+  const { generateKeyPair, SignJWT, exportJWK } = await import('jose')
+  const { createHash } = await import('node:crypto')
+  const { db } = fixture(t)
+  const e = {
+    OIDC_ID: 'flatloop',
+    OIDC_SECRET: 'test-only',
+    OIDC_AUTH: 'https://identity.example/authorize',
+    OIDC_TOKEN: 'https://identity.example/token',
+    OIDC_ISSUER: 'https://identity.example',
+    OIDC_JWKS: 'https://identity.example/keys',
+    OIDC_STUDENT_CLAIM: 'role',
+    OIDC_STUDENT_VALUE: 'student',
+    PUBLIC_ORIGIN: 'https://service.example',
+  }
+  const keys = await generateKeyPair('ES256'),
+    jwk = await exportJWK(keys.publicKey)
+  let params,
+    role = 'student',
+    invalid = false
+  const fake = async (url, init) => {
+    if (String(url) === e.OIDC_JWKS)
+      return Response.json({ keys: [{ ...jwk, kid: 'fixture', alg: 'ES256' }] })
+    assert.equal(String(url), e.OIDC_TOKEN)
+    const verifier = init.body.get('code_verifier')
+    assert.equal(createHash('sha256').update(verifier).digest('base64url'), params.get('code_challenge'))
+    const id_token = await new SignJWT({
+      name: 'Fictional learner',
+      role,
+      nonce: invalid ? 'different' : params.get('nonce'),
+    })
+      .setProtectedHeader({ alg: 'ES256', kid: 'fixture' })
+      .setIssuedAt()
+      .setExpirationTime('2m')
+      .setIssuer(e.OIDC_ISSUER)
+      .setAudience(e.OIDC_ID)
+      .setSubject('123')
+      .sign(keys.privateKey)
+    return Response.json({ id_token })
+  }
+  const oidc = campus(e, db, fake)
+  const start = () => {
+    const auth = oidc.begin(null)
+    params = new URL(auth.url).searchParams
+    return auth
+  }
+  let auth = start()
+  assert.ok(oidc.claim(auth, null).waiting)
+  await oidc.accept({ ...auth, code: 'fixture' })
+  assert.throws(() => oidc.claim({ ...auth, poll: 'wrong' }, null))
+  const token = oidc.claim(auth, null).token
+  assert.equal(db.me(db.auth(token)).user.campus, true)
+  assert.ok(oidc.claim(auth, null).waiting)
+  await assert.rejects(oidc.accept({ ...auth, code: 'again' }))
+  role = 'alumnus'
+  auth = start()
+  await assert.rejects(oidc.accept({ ...auth, code: 'fixture' }))
+  role = 'student'
+  invalid = true
+  auth = start()
+  await assert.rejects(oidc.accept({ ...auth, code: 'fixture' }))
+})
+test('26. No attempt after confirmation, including after a follow-up scan', async (t) => {
+  let calls = 0
+  const { a, db, run, reported } = fixture(t, {
+    send: async () => {
+      calls++
+    },
+  })
+  db.prefs(a, { email: true })
+  const id = reported()
+  run({ op: 'advance', id, expected: 2, next: 'claimed', text: 'Work complete', due: due() })
+  run({ op: 'advance', id, expected: 3, next: 'confirmed', text: 'Tested' })
+  await db.monitor(Date.now() + 7200000)
+  assert.equal(calls, 0)
+})
+test('27. 100 due fixture events result in exactly one attempted delivery each across scans', async (t) => {
+  const deliveries = []
+  const { db, a, id } = fixture(t, {
+    send: async (addr, text, channel) => {
+      deliveries.push({ addr, text, channel })
+      return uid()
+    },
+  })
+  db.prefs(a, { email: true })
+  const data = db.flat(id, a)
+  const start = Date.now()
+  for (let i = 0; i < 100; i++)
+    act(data, a, caseInput({ title: 'Fixture ' + i, due: start - 1000 }), start - 60000)
+  db.put('flat', id, data)
+  await db.monitor()
+  await db.monitor()
+  const entries = db.all('delivery')
+  assert.equal(entries.length, 100)
+  assert.equal(deliveries.length, 100)
+  assert.equal(
+    entries.filter((x) => x.stage === 'accepted' && x.attempted >= x.due && x.attempted - x.due <= 300000)
+      .length,
+    100,
+  )
+  assert.ok(deliveries.every((x) => !x.text.includes('Fixture') && x.channel === 'email'))
+})
+test('28. Verified callback accepts the destination number only and ignores a duplicate', async (t) => {
+  let calls = 0
+  const env = {
+    META_SECRET: 'local-fixture',
+    META_NUMBER_ID: '77',
+    META_FLOW_ID: '1',
+    SUPPORT_EMAIL: 'support@example.org',
+  }
+  const { db, app } = service(':memory:', env, {
+    wa: true,
+    whats: async () => {
+      calls++
+    },
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise((ok) => server.once('listening', ok))
+  t.after(() => {
+    server.close()
+    db.close()
+  })
+  const phone = '447700900005',
+    user = db.auth(db.identify('phone', '+' + phone, 'Alex', null).token),
+    id = db.create(user, { name: 'Sample' }).id
+  db.prefs(user, { wa: true, waHome: id })
+  const trigger = async (number) => {
+    const body = JSON.stringify({
+      entry: [
+        {
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                metadata: { phone_number_id: number },
+                messages: [{ id: 'event1', from: phone, text: { body: 'REPAIR' } }],
+              },
+            },
+          ],
+        },
+      ],
+    })
+    const signature = 'sha256=' + createHmac('sha256', env.META_SECRET).update(body).digest('hex')
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/whatsapp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': signature },
+      body,
+    })
+    assert.equal(response.status, 200)
+  }
+  await trigger('other')
+  assert.equal(calls, 0)
+  await trigger('77')
+  await trigger('77')
+  assert.equal(calls, 1)
+})

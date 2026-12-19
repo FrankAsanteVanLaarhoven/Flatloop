@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Flatloop</string>
+    <string name="title_activity_main">Flatloop</string>
+    <string name="package_name">uk.flatloop.mobile</string>
+    <string name="custom_url_scheme">uk.flatloop.mobile</string>
+</resources>

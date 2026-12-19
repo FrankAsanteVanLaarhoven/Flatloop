@@ -1,0 +1,36 @@
+import { build } from 'esbuild'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+const read = (f) => readFileSync('app/' + f, 'utf8')
+const site = process.env.API_ORIGIN || ''
+if (site && (new URL(site).origin !== site || !site.startsWith('https://')))
+  throw Error('API_ORIGIN must be a bare HTTPS origin.')
+mkdirSync('public', { recursive: true })
+const html = read('index.html'),
+  css = read('app.css')
+for (const file of ['reply.html', 'reply.js', 'index.html', 'app.css'])
+  writeFileSync('public/' + file, read(file))
+for (const standalone of [false, true]) {
+  const code = (
+    await build({
+      entryPoints: ['app/main.js'],
+      bundle: true,
+      format: 'iife',
+      target: ['es2022', 'safari16'],
+      write: false,
+      minify: true,
+      legalComments: 'inline',
+      define: { BUILD_SERVER: JSON.stringify(standalone ? '' : site), STANDALONE: String(standalone) },
+    })
+  ).outputFiles[0].text
+  if (!standalone) writeFileSync('public/app.js', code)
+  else
+    writeFileSync(
+      'Flatloop-Demo.html',
+      html
+        .replace('<link rel="stylesheet" href="app.css" />', () => '<style>' + css + '</style>')
+        .replace(
+          '<script src="app.js"></script>',
+          () => '<script>' + code.replaceAll('</script', '<\\/script') + '</script>',
+        ),
+    )
+}

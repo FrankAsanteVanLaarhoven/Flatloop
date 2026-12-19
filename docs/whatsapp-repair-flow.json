@@ -1,0 +1,61 @@
+{
+  "version": "7.1",
+  "screens": [
+    {
+      "id": "REPAIR",
+      "title": "Log a private repair",
+      "terminal": true,
+      "success": true,
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "repairForm",
+            "children": [
+              {
+                "type": "TextBody",
+                "text": "Immediate danger in the UK? Call 999. Save a private record only. Flatloop will remind you in 24 hours. Review and send the report separately."
+              },
+              {
+                "type": "TextInput",
+                "name": "title",
+                "label": "Issue",
+                "input-type": "text",
+                "required": true,
+                "max-chars": 72
+              },
+              {
+                "type": "TextInput",
+                "name": "room",
+                "label": "Room",
+                "input-type": "text",
+                "required": true,
+                "max-chars": 64
+              },
+              {
+                "type": "TextArea",
+                "name": "details",
+                "label": "What happened?",
+                "required": true,
+                "max-length": 600
+              },
+              {
+                "type": "Footer",
+                "label": "Save private record",
+                "on-click-action": {
+                  "name": "complete",
+                  "payload": {
+                    "title": "${form.title}",
+                    "room": "${form.room}",
+                    "details": "${form.details}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

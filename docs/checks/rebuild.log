@@ -1,0 +1,14 @@
+BUILD SUCCESSFUL in 1m 22s
+201 actionable tasks: 201 executed
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Whole APK equality True
+Rebuilt APK entries 462 462
+Different entries outside META-INF: 0 []
+APK client assets and classes.dex match

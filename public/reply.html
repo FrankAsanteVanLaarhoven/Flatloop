@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <link href="app.css" rel="stylesheet" />
+    <title>Flatloop • Reply to a resident</title>
+  </head>
+  <body>
+    <main id="root" class="welcome">
+      <section class="welcomeBox">
+        <div class="brand">Flatloop</div>
+        <h1>Reply to a resident</h1>
+        <p id="status" role="status">Checking this one-use link…</p>
+        <form id="update" hidden>
+          <label
+            >Update<select id="next" required>
+              <option value="">Select one</option>
+            </select></label
+          >
+          <label
+            >Details or reference<textarea required rows="4" id="text" maxlength="800"></textarea>
+          </label>
+          <div class="note">
+            This update and its entry time will be visible to the case participants. Avoid names, entry
+            codes and sensitive information. You cannot change or close the case on behalf of the resident.
+          </div>
+          <button type="submit" class="primary wide">Record update</button>
+        </form>
+      </section>
+    </main>
+    <script src="reply.js"></script>
+  </body>
+</html>

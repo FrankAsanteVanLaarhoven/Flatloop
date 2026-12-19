@@ -1,0 +1,10 @@
+PASS 01 | Five widths, flat conversation, linked case
+PASS 02 | Escaped chat text, reply, reaction and search
+PASS 03 | Separate observer reopens claimed and checked fix, private dispute excluded
+PASS 04 | Payer declaration, separate collector receipt
+PASS 05 | Local skill, review, weighted bill
+PASS 06 | JPEG, unsigned ZIP, dispute, minimal timeline and persistence
+PASS 07 | Two local OTP sessions, invitation, chat, private case and verified signature
+PASS 08 | Limited anonymous update, no history, no replay, resident sees reply
+PASS 09 | Departure and verified frozen personal record
+PASS | No uncaught page errors

@@ -1,0 +1,11 @@
+**
+!app/
+!app/**
+!shared/
+!shared/**
+!server/
+!server/**
+!scripts/
+!scripts/**
+!package.json
+!package-lock.json
