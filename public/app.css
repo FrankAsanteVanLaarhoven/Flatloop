@@ -2210,6 +2210,439 @@ label textarea {
   }
 }
 
+/* ===== Wi-Fi Calling, Floating PiP Dock, Dual-Cam & Live Document Scanner ===== */
+.subTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.hubCard {
+  background: var(--surface-elev);
+  border: 1px solid var(--stroke);
+  border-radius: 20px;
+  padding: 15px 16px;
+  margin-bottom: 12px;
+}
+.hubCardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.hubCard h4 {
+  margin: 4px 0 6px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.hubBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.hubSub {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.hubList {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.hubRows {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.hubRowCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 16px;
+  border: 1px solid var(--stroke);
+  background: var(--surface);
+}
+.hubRowMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  flex: 1;
+}
+.hubRowMeta strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+.hubRowMeta small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.hubRowBtns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.hubRowBtns button,
+.callDialLink {
+  min-height: 36px;
+  padding: 6px 11px;
+  font-size: 12.5px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+}
+.gridTwo {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.formStack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.monoHash {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  word-break: break-all;
+  color: var(--ink);
+}
+.hubBanner.ok {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-top: 10px;
+}
+.dangerBtn {
+  background: #dc2626;
+  color: #ffffff;
+  border: 1px solid #b91c1c;
+  border-radius: 14px;
+  padding: 9px 14px;
+  min-height: 40px;
+  font-weight: 750;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.dangerBtn:hover {
+  background: #b91c1c;
+}
+.callStage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.callStageHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.callStageHead h3 {
+  margin: 4px 0 2px;
+  font-size: 17px;
+  color: var(--ink);
+}
+.callStageHead small {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.callTimerPill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface-elev);
+  border: 1px solid var(--stroke);
+  color: var(--ink);
+}
+.callViewport,
+.callGuestStage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 22px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #182342 0%, #090e1c 100%);
+  border: 1px solid var(--stroke);
+}
+.callRemoteVideo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.callLocalPip {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 30%;
+  max-width: 150px;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  background: #0f172a;
+}
+.callViewportBadge {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(9, 14, 28, 0.72);
+  color: #f8fafc;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(8px);
+}
+.callControlsBar,
+.callGuestBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.callControlsBar button,
+.callGuestBar button {
+  flex: 1 1 118px;
+  min-height: 42px;
+  font-size: 12.8px;
+}
+.callPipDock {
+  position: fixed;
+  right: 18px;
+  bottom: 78px;
+  z-index: 60;
+  width: 248px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #0c1326;
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 18px 42px rgba(2, 6, 23, 0.48);
+}
+.callPipDock.incoming {
+  padding: 14px;
+  width: 280px;
+}
+.pipHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #cbd5e1;
+}
+.pipPeer {
+  font-size: 16px;
+  font-weight: 800;
+  margin: 6px 0 12px;
+}
+.pipVideoWrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background: #070b16;
+}
+.pipDockVideo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.pipOverlayTop {
+  position: absolute;
+  inset: 8px 8px auto 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(9, 14, 28, 0.72);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.pipOverlayTop span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.pipLiveDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #60a5fa;
+  box-shadow: 0 0 10px #60a5fa;
+  flex-shrink: 0;
+}
+.pipActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.pipActions .iconBtn {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 12px;
+}
+.pipActions .dangerBtn {
+  min-height: 36px;
+  padding: 6px 10px;
+}
+.scannerWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.scannerViewfinder {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #090e1c;
+  border: 1px solid var(--stroke);
+}
+.scannerVideo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.scannerReticle {
+  position: absolute;
+  inset: 14%;
+  pointer-events: none;
+}
+.scannerReticle span {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-color: var(--accent-dark);
+  border-style: solid;
+}
+.scannerReticle span:nth-child(1) {
+  top: 0;
+  left: 0;
+  border-width: 3px 0 0 3px;
+  border-top-left-radius: 8px;
+}
+.scannerReticle span:nth-child(2) {
+  top: 0;
+  right: 0;
+  border-width: 3px 3px 0 0;
+  border-top-right-radius: 8px;
+}
+.scannerReticle span:nth-child(3) {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 3px 3px;
+  border-bottom-left-radius: 8px;
+}
+.scannerReticle span:nth-child(4) {
+  bottom: 0;
+  right: 0;
+  border-width: 0 3px 3px 0;
+  border-bottom-right-radius: 8px;
+}
+.scannerStatus {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  background: rgba(9, 14, 28, 0.78);
+  color: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: center;
+}
+.checkRow {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink);
+  margin: 2px 0;
+}
+.checkRow input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.callGuestBox {
+  max-width: 560px;
+}
+.callGuestControls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 600px) {
+  .gridTwo {
+    grid-template-columns: 1fr;
+  }
+  .callPipDock {
+    right: 10px;
+    bottom: 72px;
+    width: 214px;
+  }
+}
+
 @media (forced-colors: active) {
   .side,
   main,

@@ -6,7 +6,7 @@
 - **Viewports & browser:** Google Chrome (Playwright) at 320px, 390px, 393px, 760px, 768px, 900px, 1440px (Light mode, Dark mode, Arc Cobalt & Ultraviolet custom accents) + native iOS Simulator (iPhone 17, iOS 26.5)
 - **Commands & evidence paths:**
   - `npm run sync` — exited 0 (built `public/`, `Flatloop-Demo.html`, and synced `ios/` & `android/`)
-  - `npm test` — 36/36 passed
+  - `npm test` — 37/37 passed (including WebRTC Wi-Fi call signaling & `/call/:token` guest walkthrough)
   - `CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" python3 tests/ui.py` — 9/9 scenarios passed, 0 uncaught page errors
   - `CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" python3 tests/native_contract.py` — Android & iOS bridge contracts passed
   - `CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" python3 tests/hub_ui.py` — passed, 0 page/console errors, zero prohibited phrases
@@ -36,7 +36,7 @@
 | Q17 JavaScript and performance | PASS | Measured bundle transfer: `public/app.js` 298 KB minified, `public/app.css` 73 KB (including embedded Manrope WOFF2), `Flatloop-Demo.html` 374 KB; Kokoro-82M ONNX runtime is lazy-loaded only on explicit user activation. |
 | Q18 Mobile layout | PASS | Verified zero horizontal overflow (`scrollWidth <= innerWidth + 1`) across 320px, 390px, 393px, 760px, 768px, 900px, and 1440px; visually inspected Light, Dark, Arc Cobalt, Ultraviolet, and live iPhone 17 iOS Simulator screenshots. |
 | Q19 Consistent spacing | PASS | Unified Material 3 Expressive + Apple HIG + spatial HUD token system (`--surface`, `--stroke`, `--accent`, 16–26px radii, 44–48px touch targets) plus accessible Font Size (`Compact`/`Default`/`Large`/`Extra Large`) and Bold Text controls; visual defects caught on earlier screenshot passes were fixed and re-verified. |
-| Q20 Working controls and links | PASS | Exercised all primary flows: Chat, Repairs, Bill Scanner & Multi-Bill Totals, `/documents` Submission Vault, Full CRUD To-Do (text + voice), Voice Dictation in Quick Note, Emergency 1-Click Triage & Lockout Desk, Plain-English Contract Analysis + Voice Highlighter, Council Tax Class N Automation, Deposit Shield, Rent Reminders, Chores Rota, Residence & Uni Calendar (`.ics`), Photo/Video Evidence, Digital Access Pass, Theme & Typography Studio, Active Voice HUD, and Move-Out Archive. |
+| Q20 Working controls and links | PASS | Exercised all primary flows: Chat, Repairs, Wi-Fi Voice/Video Calls & Floating PiP Walkthrough, Dual-Cam PiP & Live Evidence Snapshots, Linked Phone Contacts (with or without phone number + `.vcf`), Live Camera OCR Invoice/Document Scanner, Multi-Bill Totals, `/documents` Submission Vault, Full CRUD To-Do (text + voice), Voice Dictation in Quick Note, Emergency 1-Click Triage & Lockout Desk, Plain-English Contract Analysis + Voice Highlighter, Council Tax Class N Automation, Deposit Shield, Rent Reminders, Chores Rota, Residence & Uni Calendar (`.ics`), Photo/Video Evidence, Digital Access Pass, Theme & Typography Studio, Active Voice HUD, About Flatloop, and Move-Out Archive. |
 
 ## Known gaps and next action
 - On-device **Kokoro-82M** neural weights (~86 MB `onnx-community/Kokoro-82M-ONNX` via `kokoro-js`) load on explicit opt-in from jsDelivr/Hugging Face when online and cache locally; in strictly offline headless tests without prior cache, Loop Voice gracefully falls back to device human speech / self-hosted `TTS_URL`.

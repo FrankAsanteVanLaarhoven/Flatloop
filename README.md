@@ -26,7 +26,8 @@ UK university students face fragmented workflows spread across property portals,
 | **Active Voice HUD** | Conversational command assistant with open-source **Kokoro-82M** neural human-voice responses (`kokoro-js`), optional self-hosted `TTS_URL` endpoint, hands-free mode, live briefings, and voice control over tasks, bills, repairs, contract read-aloud, and accessibility settings. |
 | **Emergency & Lockout Desk** | One-click emergency call dispatch (`999`, National Gas Emergency `0800 111 999`, on-site management & security), provider lockout desk with explicit fee & obligation breakdowns, and two-tier one-click maintenance triage (**Priority 1 Urgent**: Fire/Smoke, No Hot Water, No Heating, Water Leak; **Priority 2 Standard**: Lights, Meter, Cooker, Internet, Fridge, Microwave/Oven, TV, Window). |
 | **Plain-English Contract Analysis** | Import and parse UK Assured Shorthold Tenancy (AST) agreements (supporting all-inclusive PBSA studios and private shared houses with separate utility/water bills). Automatically extracts key terms, Do's & Don'ts, tenant vs. landlord accountability, and **Tenant Fees Act 2019** red flags — with live read-aloud voice highlighting. |
-| **Bill Scanner & `/documents` Vault** | Scan or upload original utility invoices, extract line totals and due dates, review combined totals across all household bills, auto-split and notify flatmates with the original invoice attached, and archive SHA-256 verified submission packets under `/documents`. |
+| **Wi-Fi Calls, Floating PiP & Phone Contacts** | Encrypted peer-to-peer **WebRTC** voice, video, and live property walkthrough calls directly from any chat header or linked phone contact — works over Wi-Fi/mobile data **with or without a phone number** (via Flatloop handle or shareable `/call/:token` guest browser link). Supports **Floating Picture-in-Picture (PiP)** while navigating the app, OS-level PiP, simultaneous **Dual-Camera PiP** (rear property + front selfie where hardware supports it, with 1-tap camera flip fallback), 1-tap SHA-256 live evidence snapshots, and Device Contact Picker / `.vcf` vCard contact linking. |
+| **Live Camera Invoice & Document Scanner (OCR)** | Live rear-camera viewfinder with precision document framing brackets, contrast enhancement, and private on-device **Tesseract.js OCR** to read paper invoices (supplier, `£` total, due date, account ref), attach original proof, compute combined household bill totals, auto-split with flatmates, and archive SHA-256 verified files under `/documents`. |
 | **Council Tax Class N Automation** | Tracks registered UK local council, Student Exemption Reference numbers, required university enrolment certificates, annual renewal reminders, and lifecycle alerts for course completion, moving residence, or changing university. |
 | **Deposit Protection Shield** | Monitors statutory 30-day deposit protection compliance (MyDeposits, DPS, TDS), logs end-of-tenancy deduction challenges, and generates formal evidence-backed refund & ADR dispute letters. |
 | **Rent & Payment Schedules** | Tracks weekly, monthly, or termly instalment schedules, rolling payment dates, and automated due-date check-ins. |
@@ -162,6 +163,7 @@ Copy [`.env.example`](.env.example) to `.env` for connected deployments. Never c
 | `OIDC_*` | University / campus SSO (OpenID Connect with PKCE & nonce verification). |
 | `META_*` | Optional WhatsApp Cloud API webhook verification and inbound repair Flow. |
 | `TTS_URL`, `TTS_VOICE`, `TTS_KEY` | Optional self-hosted open-source speech synthesis backend (Kokoro-FastAPI / Piper / Chatterbox) served via `/api/voice/speak`. |
+| `STUN_URL`, `TURN_URL`, `TURN_USER`, `TURN_CREDENTIAL` | Optional WebRTC STUN/TURN servers for Wi-Fi voice & video calls across restrictive university `eduroam` or cellular NATs. |
 | `MODEL_URL`, `MODEL_KEY`, `MODEL_NAME` | Optional structured note-to-action proposal model (all actions remain user-confirmed). |
 
 See [`docs/OPERATIONS.md`](docs/OPERATIONS.md) for deployment hardening, reverse proxy TLS, and key backup procedures.
@@ -190,7 +192,7 @@ node scripts/verify.mjs sample.zip
 Run the full automated verification suite:
 
 ```bash
-# 1. Domain, security, API, and housing workflow tests (36 tests)
+# 1. Domain, security, API, WebRTC signaling, and housing workflow tests (37 tests)
 npm test
 
 # 2. End-to-end Playwright UI suites (Chrome / WebKit)

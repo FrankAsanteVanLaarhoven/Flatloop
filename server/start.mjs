@@ -8,7 +8,7 @@ const port = Number(process.env.PORT || 4040),
     process.env.LOCAL_OTP === '1' && process.env.CONTAINER_LOOPBACK_PORT !== '1'
       ? '127.0.0.1'
       : process.env.HOST || '127.0.0.1'
-const { app, db } = service(`${dataDir}/flatloop.sqlite`, {
+const { app, db, callHub } = service(`${dataDir}/flatloop.sqlite`, {
   ...process.env,
   PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN || 'http://127.0.0.1:' + port,
 })
@@ -30,8 +30,10 @@ tick()
 for (const sig of ['SIGTERM', 'SIGINT'])
   process.on(sig, () => {
     clearInterval(timer)
+    callHub?.closeAll?.()
     server.close(() => {
       db.close()
       process.exit(0)
     })
+    server.closeAllConnections?.()
   })

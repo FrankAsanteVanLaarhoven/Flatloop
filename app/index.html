@@ -31,12 +31,14 @@
   </head>
   <body>
     <div id="root"></div>
+    <div id="callPipDock" class="callPipDock" hidden aria-live="polite"></div>
     <dialog closedby="any" aria-labelledby="dialogTitle"><div id="panel"></div></dialog>
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <input id="photoPicker" type="file" accept="image/*" hidden />
     <input id="videoPicker" type="file" accept="video/*,image/*" capture="environment" hidden />
     <input id="billScanPicker" type="file" accept="image/*,.pdf,.txt" capture="environment" hidden />
     <input id="docPicker" type="file" accept="image/*,.pdf,.txt,.doc,.docx" hidden />
+    <input id="vcfPicker" type="file" accept=".vcf,text/vcard" hidden />
     <input id="contractPicker" type="file" accept=".txt,.md,.html,.htm,.pdf,.rtf" hidden />
     <input id="icsPicker" type="file" accept=".ics,text/calendar" hidden />
     <script src="app.js"></script>

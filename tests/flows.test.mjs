@@ -733,3 +733,63 @@ test('36. Full CRUD to-do tasks and /documents vault work with SHA-256 integrity
   act(h, 'a', { op: 'document', action: 'delete', docId: did })
   assert.ok(!h.documents.some((d) => d.id === did))
 })
+
+test('37. Wi-Fi WebRTC call signaling, guest /call/:token walkthrough page, and ICE config work end-to-end', async (t) => {
+  const { app, db } = service(':memory:', { LOCAL_OTP: '1' })
+  const srv = app.listen(0, '127.0.0.1')
+  await new Promise((r) => srv.once('listening', r))
+  t.after(() => {
+    srv.close()
+    db.close()
+  })
+  const base = 'http://127.0.0.1:' + srv.address().port
+  const cfg = await (await fetch(base + '/api/config')).json()
+  assert.ok(Array.isArray(cfg.iceServers) && cfg.iceServers.length >= 1)
+
+  const tok = db.identify('email', 'caller@example.org', 'Alex', null).token
+  const auth = { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }
+
+  const started = await (
+    await fetch(base + '/api/calls/start', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ mode: 'walkthrough', targetName: 'Maintenance Desk' }),
+    })
+  ).json()
+  assert.ok(started.callId && started.guestToken && started.guestUrl.includes('/call/'))
+
+  const guestPage = await fetch(base + '/call/' + started.guestToken)
+  assert.equal(guestPage.status, 200)
+  assert.match(await guestPage.text(), /Wi-Fi Audio/)
+
+  const guestInfo = await (await fetch(base + '/api/calls/guest/' + started.guestToken)).json()
+  assert.equal(guestInfo.callId, started.callId)
+  assert.equal(guestInfo.mode, 'walkthrough')
+
+  const joined = await (
+    await fetch(base + '/api/calls/guest/' + started.guestToken + '/signal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'join', name: 'Site Warden' }),
+    })
+  ).json()
+  assert.equal(joined.ok, true)
+
+  const sig = await (
+    await fetch(base + '/api/calls/' + started.callId + '/signal', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ type: 'offer', data: { type: 'offer', sdp: 'v=0' } }),
+    })
+  ).json()
+  assert.equal(sig.ok, true)
+
+  const ended = await (
+    await fetch(base + '/api/calls/' + started.callId + '/end', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ reason: 'hangup' }),
+    })
+  ).json()
+  assert.equal(ended.ok, true)
+})

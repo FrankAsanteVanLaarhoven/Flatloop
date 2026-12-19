@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
+    <meta
+      name="description"
+      content="Join an encrypted Flatloop Wi-Fi audio or live property video walkthrough call directly from your browser."
+    />
+    <title>Flatloop • Live Wi-Fi Call</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <main id="root" class="welcome">
+      <section class="welcomeBox callGuestBox">
+        <div class="brand">Flatloop</div>
+        <h1 id="guestHeading">Wi-Fi Audio &amp; Video Call</h1>
+        <p class="muted" id="guestStatus">Connecting to encrypted Flatloop call room…</p>
+        <div class="callGuestStage" id="guestStage" hidden>
+          <video id="guestRemote" class="callRemoteVideo" autoplay playsinline></video>
+          <video id="guestLocal" class="callLocalPip" autoplay playsinline muted></video>
+        </div>
+        <div class="callGuestControls" id="guestJoinRow">
+          <label for="guestName">Your name (optional)</label>
+          <input id="guestName" maxlength="60" placeholder="e.g. Property Manager or Contact" />
+          <div class="pair">
+            <button type="button" class="primary" id="btnJoinVideo">Join with Video</button>
+            <button type="button" class="soft" id="btnJoinAudio">Join Audio Only</button>
+          </div>
+        </div>
+        <div class="callGuestBar" id="guestActiveBar" hidden>
+          <button type="button" class="soft" id="btnGuestMute">Mute</button>
+          <button type="button" class="soft" id="btnGuestCam">Camera Off</button>
+          <button type="button" class="soft" id="btnGuestPip">Pop-out PiP</button>
+          <button type="button" class="dangerBtn" id="btnGuestHangup">End Call</button>
+        </div>
+      </section>
+    </main>
+    <script src="/call-guest.js"></script>
+  </body>
+</html>

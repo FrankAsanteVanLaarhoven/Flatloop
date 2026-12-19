@@ -73,6 +73,21 @@ import {
   renderBillScannerAndDocs,
   renderTodoEditor,
 } from './hub.js'
+import {
+  loadContacts,
+  saveContacts,
+  parseVCard,
+  pickDeviceContacts,
+  createCallManager,
+  renderCallsAndContactsModal,
+} from './call.js'
+import {
+  runOnDeviceOcr,
+  stopCameraScanner,
+  startCameraScanner,
+  captureScannerFrame,
+  renderLiveDocScanner,
+} from './scanner.js'
 var select = (t) => document.querySelector(t),
   root = select('#root'),
   dialog = select('dialog'),
@@ -128,6 +143,48 @@ var isFile = location.protocol === 'file:',
   contractReadIdx = -1,
   contractReading = false,
   accessUnlocked = false,
+  callsModalTab = 'call'
+
+function openCallsModal() {
+  const st = callMgr.getState()
+  const title = st.active && !st.minimized
+    ? (st.mode === 'walkthrough' ? 'Live Property Walkthrough (PiP)' : st.mode === 'audio' ? 'Wi-Fi Voice Call' : 'Wi-Fi Video Call')
+    : callsModalTab === 'contacts'
+      ? 'Linked Phone Contacts'
+      : 'Wi-Fi Calls & Live Walkthrough'
+  modal(title, renderCallsAndContactsModal(flat, me, loadContacts(flat), st, callsModalTab), 'calls')
+  callMgr.bindVideos()
+}
+
+const callMgr = createCallManager({
+  getServer: () => server,
+  getToken: () => token,
+  getActor: () => me,
+  getFlat: () => flat,
+  getIceServers: () => config?.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }],
+  onToast: (msg) => toast(msg),
+  onUpdate: () => {
+    if (activeSheet === 'calls' && dialog.open) openCallsModal()
+  },
+  onIncoming: (data) => {
+    toast('Incoming Wi-Fi ' + (data?.mode || 'call') + ' from ' + (data?.callerName || 'Resident'))
+  },
+  onEvidenceSnapshot: async ({ sha256, dataUrl, peerName, mode }) => {
+    if (!flat) return
+    await command({
+      op: 'document',
+      action: 'add',
+      title: `Live ${mode === 'walkthrough' ? 'Property Walkthrough' : 'Call'} Snapshot (${peerName})`,
+      category: 'evidence',
+      target: flat.emergencyDesk?.name || 'Property Management',
+      fileName: `Flatloop-LiveSnap-${new Date().toISOString().slice(0, 10)}.jpg`,
+      sha256,
+      notes: 'Captured live during encrypted Wi-Fi walkthrough call.',
+      photo: dataUrl || '',
+    })
+    toast('Live snapshot vaulted to /documents • SHA-256 ' + sha256.slice(0, 10))
+  },
+})
   recStream = null,
   mediaRecorder = null,
   recTimer = null,
@@ -395,6 +452,10 @@ function closeModal() {
   if (activeSheet === 'voice') stopVoiceAll()
   if (activeSheet === 'contracts') stopContractRead()
   if (activeSheet === 'evidence') stopMediaRec()
+  if (activeSheet === 'docScanner') stopCameraScanner()
+  if (activeSheet === 'calls' && callMgr.getState().active) {
+    callMgr.setMinimized(true)
+  }
   activeSheet = ''
   dialog.open && dialog.close()
   select('#toast') && document.body.appendChild(select('#toast'))
@@ -489,6 +550,7 @@ async function connect(t) {
   localAlerts = getLocal('alerts.' + me, false)
   let a = homes.find((r) => r.id === t)?.id || homes[0]?.id
   flat = a ? await api('homes/' + a) : null
+  if (!demo && token) callMgr.connectSignaling()
   flat ? initFlat() : (closeModal(), (current = ''), onboard())
 }
 async function sync() {
@@ -593,6 +655,8 @@ function markOpen() {
     }, 260)
 }
 async function logout(t = true) {
+  callMgr.disconnectSignaling()
+  if (callMgr.getState().active) callMgr.endCall(true)
   token && t && api('logout', {}).catch(() => {})
   refreshId++
   token = ''
@@ -1041,6 +1105,14 @@ function hubRows() {
       'dispute',
     ) +
     row(
+      'openCallsHub',
+      'Video',
+      'Wi-Fi calls, live PiP & phone contacts',
+      'Call flatmates or contacts over Wi-Fi (no phone number needed) with PiP walkthrough',
+      'call',
+      'contract',
+    ) +
+    row(
       'contracts',
       'FileCheck2',
       'Contract analysis & obligations',
@@ -1165,6 +1237,7 @@ function profile() {
     row('theme', 'Palette', 'Theme & colour studio', mode + ' mode • accent ' + accent.toUpperCase()) +
     row('voice', 'AudioLines', 'Active voice assistant', 'Kokoro-82M neural human voice') +
     row('emergency', 'Siren', 'Emergency & lockout desk', flat.emergencyDesk?.name || 'Configure provider call lines') +
+    row('openCallsHub', 'Video', 'Wi-Fi calls & phone contacts', 'In-app audio/video calling & PiP walkthroughs') +
     row('building', 'Building2', 'Residence, cluster & billing mode', [flat.building, flat.flatUnit, flat.postcode].filter(Boolean).join(' • ') || 'Set address & rooms') +
     row('flat', 'UsersRound', 'Manage residence members', 'Residents and room-sharing invites') +
     row('contacts', 'ContactRound', 'Property management contacts', 'Stored on this device') +
@@ -1266,6 +1339,8 @@ function conversation() {
           '</small></span>',
         'threadTitle',
       ) +
+      iconButton('chatCallAudio', 'Wi-Fi voice call (no phone number needed)', 'PhoneCall') +
+      iconButton('chatCallVideo', 'Live Wi-Fi video & PiP walkthrough', 'Video') +
       iconButton('searchChat', 'Search this chat', 'Search') +
       iconButton('details', 'Chat details', 'EllipsisVertical') +
       '</header>',
@@ -2036,9 +2111,184 @@ async function action(intent, value) {
       select('#billScanPicker').click()
       break
     case 'pickDocUpload':
+      stopCameraScanner()
       select('#docPicker').value = ''
       select('#docPicker').click()
       break
+    case 'openDocScanner': {
+      const target = value === 'doc' ? 'doc' : 'bill'
+      modal(
+        target === 'doc' ? 'Live Camera Document Scanner' : 'Live Camera Invoice Scanner (OCR)',
+        renderLiveDocScanner(target, 'Starting rear camera…', true),
+        'docScanner',
+      )
+      const vid = select('#docScannerVideo')
+      startCameraScanner(vid).then((ok) => {
+        const st = select('#docScannerStatus')
+        if (st) {
+          st.textContent = ok
+            ? 'Align document inside brackets — tap Capture & Read On-Device'
+            : 'Camera unavailable here — tap Choose Photo / PDF to scan & read'
+        }
+      })
+      break
+    }
+    case 'captureDocScan': {
+      const target = value === 'doc' ? 'doc' : 'bill'
+      const vid = select('#docScannerVideo')
+      const enhance = !!select('#scanEnhanceToggle')?.checked
+      const shot = captureScannerFrame(vid, enhance)
+      if (!shot) {
+        toast('Camera feed unavailable — choose an invoice photo or PDF instead.')
+        select(target === 'doc' ? '#docPicker' : '#billScanPicker').click()
+        break
+      }
+      const st = select('#docScannerStatus')
+      if (st) st.textContent = 'Running on-device OCR…'
+      stopCameraScanner()
+      const ocr = await runOnDeviceOcr(shot.dataUrl, (msg) => {
+        if (st) st.textContent = msg
+      })
+      if (target === 'doc') {
+        billScanState.docPhoto = shot.dataUrl
+        billScanState.docSha256 = shot.sha256
+        billScanState.docFileName = shot.fileName
+        billScanState.docTitle = ocr.parsed?.title || 'Scanned Housing Document'
+        modal('/documents Vault', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'docs'), 'billScanner')
+        toast(ocr.ok && ocr.parsed?.title ? 'Document scanned & read on-device (SHA-256)' : 'Document scanned & SHA-256 verified')
+      } else {
+        billScanState.photo = shot.dataUrl
+        billScanState.sha256 = shot.sha256
+        billScanState.fileName = shot.fileName
+        if (ocr.parsed?.title) billScanState.title = ocr.parsed.title
+        else if (!billScanState.title) billScanState.title = 'Scanned Utility Invoice'
+        if (ocr.parsed?.amount) billScanState.amount = ocr.parsed.amount
+        if (ocr.parsed?.dueIso) billScanState.dueLocal = ocr.parsed.dueIso
+        if (!billScanState.dueLocal) billScanState.dueLocal = localTime(Date.now() + 72 * hour)
+        if (ocr.parsed?.preview) billScanState.notes = (ocr.parsed.ref ? 'Ref ' + ocr.parsed.ref + ' • ' : '') + ocr.parsed.preview
+        modal('Scan Bills & Totals', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'bills'), 'billScanner')
+        toast(
+          ocr.ok && ocr.parsed?.amount
+            ? 'Invoice scanned • Detected £' + ocr.parsed.amount + ' on-device'
+            : 'Invoice captured & SHA-256 verified — confirm total to split',
+        )
+      }
+      break
+    }
+    case 'openCallsHub': {
+      callsModalTab = value === 'contacts' ? 'contacts' : 'call'
+      if (callMgr.getState().active) callMgr.setMinimized(false)
+      openCallsModal()
+      break
+    }
+    case 'chatCallAudio':
+    case 'chatCallVideo': {
+      const t = active()
+      if (!t) break
+      const others = (t.members || []).filter((id) => id !== me)
+      callMgr.startCall({
+        mode: name === 'chatCallAudio' ? 'audio' : 'walkthrough',
+        peerName: titleFor(t),
+        targetIds: others,
+        threadId: t.id,
+      }).catch(fail)
+      openCallsModal()
+      break
+    }
+    case 'startWifiCall': {
+      const [mode = 'walkthrough', peerName = 'Resident', peerPhone = '', targetRaw = ''] = String(value || '').split('|')
+      const targetIds =
+        targetRaw === 'ALL'
+          ? people()
+              .filter((p) => p.id !== me)
+              .map((p) => p.id)
+          : targetRaw
+            ? [targetRaw]
+            : []
+      callMgr.startCall({
+        mode,
+        peerName: peerName || 'Contact',
+        peerPhone,
+        targetIds,
+        threadId: active()?.id || '',
+      }).catch(fail)
+      openCallsModal()
+      break
+    }
+    case 'callToggleMute':
+      callMgr.toggleMute()
+      break
+    case 'callToggleCam':
+      callMgr.toggleCamera()
+      break
+    case 'callFlipCam':
+      await callMgr.flipCamera()
+      break
+    case 'callDualCam':
+      await callMgr.toggleDualCam()
+      break
+    case 'callMinimize':
+      callMgr.setMinimized(true)
+      closeModal()
+      toast('Call minimized to Floating Picture-in-Picture')
+      break
+    case 'callExpand':
+      callMgr.setMinimized(false)
+      openCallsModal()
+      break
+    case 'callSystemPip':
+      await callMgr.popOutSystemPip()
+      break
+    case 'callCaptureSnap':
+      await callMgr.captureLiveSnapshot()
+      break
+    case 'callShareLink':
+      await callMgr.shareGuestCallLink()
+      break
+    case 'callEnd':
+      await callMgr.endCall()
+      if (activeSheet === 'calls') openCallsModal()
+      break
+    case 'callAnswerVideo':
+      await callMgr.answerIncoming(true)
+      openCallsModal()
+      break
+    case 'callAnswerAudio':
+      await callMgr.answerIncoming(false)
+      openCallsModal()
+      break
+    case 'callDecline':
+      await callMgr.declineIncoming()
+      break
+    case 'importDeviceContacts': {
+      try {
+        const picked = await pickDeviceContacts()
+        if (picked && picked.length) {
+          const merged = saveContacts([...picked, ...loadContacts(flat)])
+          toast('Linked ' + picked.length + ' phone contact' + (picked.length === 1 ? '' : 's') + ' (' + merged.length + ' total)')
+          callsModalTab = 'contacts'
+          openCallsModal()
+        } else {
+          toast('Direct Contact Picker unavailable in this browser — import a .vcf file or add manually below.')
+          select('#vcfPicker').value = ''
+          select('#vcfPicker').click()
+        }
+      } catch {
+        toast('Contact access cancelled — you can also import a .vcf file or add manually.')
+      }
+      break
+    }
+    case 'pickVcfImport':
+      select('#vcfPicker').value = ''
+      select('#vcfPicker').click()
+      break
+    case 'deleteContact': {
+      const next = saveContacts(loadContacts(flat).filter((c) => c.id !== value))
+      toast('Contact removed (' + next.length + ' linked)')
+      callsModalTab = 'contacts'
+      openCallsModal()
+      break
+    }
     case 'docDelete':
       await command({ op: 'document', action: 'delete', docId: value })
       toast('Document removed from /documents')
@@ -3529,6 +3779,24 @@ async function handleForm(element) {
       toast('Residence & billing mode updated')
       break
     }
+    case 'addContactForm': {
+      const list = loadContacts(flat)
+      const entry = {
+        id: 'ct_' + Math.random().toString(36).slice(2, 9),
+        name: String(fields.name || '').trim().slice(0, 64),
+        role: String(fields.role || 'Phone Contact').trim().slice(0, 40),
+        phone: String(fields.phone || '').trim().slice(0, 26),
+        email: String(fields.email || '').trim().slice(0, 80),
+        handle: fields.email ? String(fields.email).split('@')[0] : 'wifi-link',
+        wifiReady: true,
+      }
+      check(entry.name.length > 0, 'Enter a contact name.')
+      saveContacts([entry, ...list])
+      callsModalTab = 'contacts'
+      openCallsModal()
+      toast('Saved ' + entry.name + ' for Wi-Fi' + (entry.phone ? ' & phone' : '') + ' calling')
+      break
+    }
   }
 }
 async function working(t) {
@@ -3602,6 +3870,10 @@ dialog.addEventListener('close', () => {
   if (activeSheet === 'voice') stopVoiceAll()
   if (activeSheet === 'contracts') stopContractRead()
   if (activeSheet === 'evidence') stopMediaRec()
+  if (activeSheet === 'docScanner') stopCameraScanner()
+  if (activeSheet === 'calls' && callMgr.getState().active) {
+    callMgr.setMinimized(true)
+  }
   activeSheet = ''
   select('#toast') && document.body.appendChild(select('#toast'))
 })
@@ -3673,6 +3945,13 @@ select('#billScanPicker')?.addEventListener('change', (t) =>
     billScanState.title = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 60)
     if (file.type.startsWith('image/')) {
       billScanState.photo = await photoData(file)
+      const ocr = await runOnDeviceOcr(billScanState.photo)
+      if (ocr.ok && ocr.parsed) {
+        if (ocr.parsed.title) billScanState.title = ocr.parsed.title
+        if (ocr.parsed.amount) billScanState.amount = ocr.parsed.amount
+        if (ocr.parsed.dueIso) billScanState.dueLocal = ocr.parsed.dueIso
+        if (ocr.parsed.preview) billScanState.notes = ocr.parsed.preview
+      }
     } else {
       billScanState.photo = ''
       const txt = await file.text()
@@ -3684,6 +3963,18 @@ select('#billScanPicker')?.addEventListener('change', (t) =>
     if (!billScanState.dueLocal) billScanState.dueLocal = localTime(Date.now() + 72 * hour)
     modal('Scan Bills & Totals', renderBillScannerAndDocs(flat, me, whenText, billScanState, 'bills'), 'billScanner')
     toast('Invoice scanned & SHA-256 verified')
+  }),
+)
+select('#vcfPicker')?.addEventListener('change', (t) =>
+  working(async () => {
+    const file = t.target.files?.[0]
+    if (!file) return
+    const imported = parseVCard(await file.text())
+    check(imported.length > 0, 'No contacts found in this .vcf file.')
+    saveContacts([...imported, ...loadContacts(flat)])
+    callsModalTab = 'contacts'
+    openCallsModal()
+    toast('Imported ' + imported.length + ' phone contact' + (imported.length === 1 ? '' : 's'))
   }),
 )
 select('#docPicker')?.addEventListener('change', (t) =>

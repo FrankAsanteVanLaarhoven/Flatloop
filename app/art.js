@@ -123,6 +123,13 @@ import {
   XCircle,
   Terminal,
   SquareStop,
+  VideoOff,
+  PhoneOff,
+  PictureInPicture2,
+  Minimize2,
+  Maximize2,
+  UserPlus,
+  Smartphone,
 } from 'lucide'
 
 const symbols = {
@@ -250,6 +257,13 @@ const symbols = {
   XCircle,
   Terminal,
   SquareStop,
+  VideoOff,
+  PhoneOff,
+  PictureInPicture2,
+  Minimize2,
+  Maximize2,
+  UserPlus,
+  Smartphone,
 }
 
 function icon(name, size = 20, cls = '') {

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { storage } from './store.mjs'
 import { campus } from './oidc.mjs'
 import { providers, suggest, signature } from './channels.mjs'
+import { createCallHub } from './calls.mjs'
 import { check, hash, threadFor, view } from '../shared/core.mjs'
 export function service(path, env, channels = providers(env)) {
   const e = { ...env, PUBLIC_ORIGIN: env.PUBLIC_ORIGIN || 'http://127.0.0.1:4040' }
@@ -25,7 +26,8 @@ export function service(path, env, channels = providers(env)) {
     )
   const app = express(),
     db = storage(path, channels, e),
-    sso = campus(e, db)
+    sso = campus(e, db),
+    callHub = createCallHub(e)
   const throttle = (limit) =>
     rateLimit({
       limit,
@@ -41,11 +43,13 @@ export function service(path, env, channels = providers(env)) {
           'img-src': ["'self'", 'data:', 'blob:'],
           'font-src': ["'self'", 'data:'],
           'media-src': ["'self'", 'data:', 'blob:'],
-          'worker-src': ["'self'", 'blob:'],
-          'script-src': ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net'],
+          'worker-src': ["'self'", 'blob:', 'https://cdn.jsdelivr.net'],
+          'script-src': ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", 'https://cdn.jsdelivr.net'],
           'connect-src': [
             "'self'",
+            'blob:',
             'https://cdn.jsdelivr.net',
+            'https://tessdata.projectnaptha.com',
             'https://huggingface.co',
             'https://*.huggingface.co',
             'https://cdn-lfs-us-1.hf.co',
@@ -86,6 +90,7 @@ export function service(path, env, channels = providers(env)) {
       wa: channels.wa,
       waNumber: channels.wa ? e.META_PUBLIC_NUMBER : null,
       publicKey: db.publicKey,
+      iceServers: callHub.iceServers,
     }),
   )
   app.get('/api/whatsapp', (q, r) => {
@@ -139,6 +144,11 @@ export function service(path, env, channels = providers(env)) {
   app.post('/api/claim', throttle(40), (q, r) => r.json(sso.claim(q.body, q.actor)))
   app.post('/api/reply/options', throttle(30), (q, r) => r.json(db.reply(q.body)))
   app.post('/api/reply/submit', throttle(20), (q, r) => r.json(db.reply(q.body, true)))
+  app.get('/api/calls/guest/:token', throttle(30), (q, r) => r.json(callHub.guestInfo(q.params.token)))
+  app.get('/api/calls/guest/:token/stream', (q, r) => callHub.attachGuestStream(q.params.token, r))
+  app.post('/api/calls/guest/:token/signal', throttle(180), (q, r) =>
+    r.json(callHub.guestAction(q.params.token, q.body)),
+  )
   app.use('/api', (q, r, next) => (q.actor ? next() : r.status(401).json({ error: 'Sign in first.' })))
   app.get('/api/me', (q, r) => r.json(db.me(q.actor)))
   app.post('/api/logout', (q, r) => {
@@ -179,8 +189,43 @@ export function service(path, env, channels = providers(env)) {
     const out = await channels.speak(q.body.text, q.body.voice)
     r.type(out.contentType).send(out.audio)
   })
+  app.get('/api/calls/stream', (q, r) => callHub.attachUserStream(q.actor, r))
+  app.get('/api/calls/active', (q, r) => r.json({ calls: callHub.activeForUser(q.actor) }))
+  app.post('/api/calls/start', throttle(30), (q, r) => {
+    const meInfo = db.me(q.actor)
+    let targetIds = Array.isArray(q.body.targetIds) ? q.body.targetIds.map(String) : []
+    if (q.body.homeId) {
+      const h = db.flat(q.body.homeId, q.actor)
+      const members = Object.keys(h.members || {})
+      targetIds = targetIds.length
+        ? targetIds.filter((id) => members.includes(id))
+        : members.filter((id) => id !== q.actor)
+    }
+    r.json(
+      callHub.startCall({
+        callerId: q.actor,
+        callerName: q.body.callerName || meInfo?.user?.name || 'Resident',
+        homeId: q.body.homeId || '',
+        threadId: q.body.threadId || '',
+        targetIds,
+        targetName: q.body.targetName || '',
+        mode: q.body.mode || 'video',
+        origin,
+      }),
+    )
+  })
+  app.post('/api/calls/:id/join', throttle(30), (q, r) => {
+    const meInfo = db.me(q.actor)
+    r.json(callHub.joinCall(q.params.id, q.actor, meInfo?.user?.name || 'Resident'))
+  })
+  app.post('/api/calls/:id/signal', throttle(180), (q, r) => {
+    const meInfo = db.me(q.actor)
+    r.json(callHub.relaySignal(q.params.id, q.actor, meInfo?.user?.name || 'Resident', q.body))
+  })
+  app.post('/api/calls/:id/end', throttle(30), (q, r) => r.json(callHub.endCall(q.params.id, q.actor, q.body.reason || 'ended')))
   app.use('/api', (q, r) => r.status(404).json({ error: 'Route unavailable.' }))
   app.get('/documents', (q, r) => r.sendFile(fileURLToPath(new URL('../public/index.html', import.meta.url))))
+  app.get('/call/:token', (q, r) => r.sendFile(fileURLToPath(new URL('../public/call.html', import.meta.url))))
   app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url)), { etag: false }))
   app.use((q, r) => {
     r.status(404).type('html').send(`<!doctype html>
@@ -212,5 +257,5 @@ export function service(path, env, channels = providers(env)) {
         : 'Request could not be completed.'
     r.status(err.status === 413 ? 413 : 400).json({ error: msg })
   })
-  return { app, db }
+  return { app, db, callHub }
 }

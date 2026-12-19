@@ -1439,9 +1439,14 @@ export function renderBillScannerAndDocs(flat, me, whenText, scanned = {}, mode 
         '<div class="cardTop"><span class="cardTitle">' +
         icon('ScanLine', 16) +
         ' Scan Original Invoice & Auto-Split</span><span class="pill">Original Proof Attached</span></div>' +
-        '<button type="button" class="soft wide" data-do="pickBillScan">' +
+        '<div class="pair">' +
+        '<button type="button" class="primary" data-do="openDocScanner" data-val="bill">' +
         icon('Camera', 16) +
-        ' Scan / Upload Invoice Photo or PDF</button>' +
+        ' Live Camera Scan (OCR)</button>' +
+        '<button type="button" class="soft" data-do="pickBillScan">' +
+        icon('Upload', 16) +
+        ' Upload Photo / PDF</button>' +
+        '</div>' +
         (scanned.photo
           ? '<img class="preview" alt="Scanned original invoice copy" src="' + scanned.photo + '" />'
           : scanned.fileName
@@ -1510,9 +1515,14 @@ export function renderBillScannerAndDocs(flat, me, whenText, scanned = {}, mode 
         icon('FileText', 16) +
         ' /documents Submission Vault</span><span class="pill">SHA-256 Verified</span></div>' +
         '<small>Store and hash submission documents for Newcastle City Council, StudentFM / landlord, deposit scheme ADR, or flatmate invoice records.</small>' +
-        '<button type="button" class="soft wide" data-do="pickDocUpload">' +
+        '<div class="pair">' +
+        '<button type="button" class="primary" data-do="openDocScanner" data-val="doc">' +
+        icon('Camera', 16) +
+        ' Live Camera Scan (OCR)</button>' +
+        '<button type="button" class="soft" data-do="pickDocUpload">' +
         icon('Upload', 16) +
-        ' Scan / Upload Document (Photo, PDF, TXT)</button>' +
+        ' Upload File (Photo, PDF, TXT)</button>' +
+        '</div>' +
         (scanned.docPhoto
           ? '<img class="preview" alt="Uploaded submission document" src="' + scanned.docPhoto + '" />'
           : scanned.docFileName

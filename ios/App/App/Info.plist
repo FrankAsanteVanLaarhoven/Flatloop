@@ -25,9 +25,13 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Take a photo for the repair record you select.</string>
+	<string>Scan invoices and documents, record housing evidence, and make Wi-Fi video walkthrough calls.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Make encrypted Wi-Fi voice and video calls, dictate notes, and use Flatloop Active Voice.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Link your phone contacts so you can call flatmates, family, or property managers over Wi-Fi or phone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Choose a photograph to share with your selected housing record.</string>
+	<string>Choose a photograph or invoice to attach to your selected housing record.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
