@@ -293,7 +293,7 @@ function icon(name, size = 20, cls = '') {
 }
 
 const mark =
-  '<svg viewBox="0 0 40 40" width="34" height="34" fill="none" aria-hidden="true" class="brandMark"><rect width="40" height="40" rx="12" fill="var(--accent)"/><rect x="6.5" y="6.5" width="27" height="27" rx="7.5" stroke="var(--accent-on)" stroke-opacity="0.28" stroke-width="1.25"/><path d="M13 27V15.5L20 11l7 4.5V27" stroke="var(--accent-on)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 21.5h7M20 18v7" stroke="var(--accent-on)" stroke-width="2.2" stroke-linecap="round"/></svg>'
+  '<svg viewBox="0 0 40 40" width="34" height="34" fill="none" aria-hidden="true" class="brandMark"><rect width="40" height="40" rx="12" fill="var(--accent)"/><g transform="rotate(-26 20 20)"><rect x="17.6" y="13.6" width="13.4" height="12.8" rx="6" stroke="#93c5fd" stroke-width="2.9"/><rect x="9" y="13.6" width="13.4" height="12.8" rx="3.8" stroke="var(--accent-on)" stroke-width="2.9"/><path d="M17.6 20.5v.2a5.8 5.8 0 0 0 5.8 5.7h2" stroke="#93c5fd" stroke-width="2.9" stroke-linecap="round"/></g></svg>'
 
 const hudGrid =
   '<span class="hudArcs" aria-hidden="true"><span class="arc a1"></span><span class="arc a2"></span><span class="arc a3"></span></span>'
