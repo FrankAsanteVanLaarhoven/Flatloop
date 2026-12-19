@@ -228,6 +228,33 @@ async function exportCase(record, seal) {
     setTimeout(() => URL.revokeObjectURL(l.href), 15000)
   }
 }
+function nativePlugin() {
+  return typeof window !== 'undefined' ? window.Capacitor?.Plugins?.FlatloopNative || null : null
+}
+async function nativeCapabilities() {
+  const p = nativePlugin()
+  if (!p?.capabilities) return { ios: false, contactsPicker: false, biometrics: false, multiCam: false }
+  try {
+    return await p.capabilities()
+  } catch {
+    return { ios: false, contactsPicker: false, biometrics: false, multiCam: false }
+  }
+}
+async function nativePickContacts() {
+  const p = nativePlugin()
+  if (!p?.pickContacts) return null
+  return p.pickContacts()
+}
+async function nativeAuthenticateFaceID(reason = 'Unlock Flatloop secure access and documents') {
+  const p = nativePlugin()
+  if (!p?.authenticateFaceID) return null
+  return p.authenticateFaceID({ reason })
+}
+async function nativeOpenDualCamWalkthrough() {
+  const p = nativePlugin()
+  if (!p?.openDualCamWalkthrough) return null
+  return p.openDualCamWalkthrough()
+}
 export {
   native,
   escapeHtml,
@@ -239,4 +266,8 @@ export {
   photoData,
   describe,
   exportCase,
+  nativeCapabilities,
+  nativePickContacts,
+  nativeAuthenticateFaceID,
+  nativeOpenDualCamWalkthrough,
 }

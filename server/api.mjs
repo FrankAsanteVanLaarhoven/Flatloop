@@ -16,8 +16,11 @@ export function service(path, env, channels = providers(env)) {
     'Invalid PUBLIC_ORIGIN',
   )
   check(
-    !channels.dev || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin),
-    'Use local OTP only on loopback.',
+    !channels.dev ||
+      /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/.test(
+        origin,
+      ),
+    'Use local OTP only on loopback or private LAN.',
   )
   if (e.NODE_ENV === 'production')
     check(

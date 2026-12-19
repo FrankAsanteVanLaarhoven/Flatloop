@@ -947,6 +947,9 @@ export function renderDeposit(flat) {
     escapeHtml(dep.scheme) +
     '</button>' +
     '</div>' +
+    '<button type="button" class="outline wide" style="margin-top:8px" data-do="exportDossier">' +
+    icon('FileDown', 16) +
+    ' Export Printable / ADR PDF Evidence Dossier</button>' +
     '<button type="button" class="outline wide" data-do="depositEscalate">' +
     icon('ShieldCheck', 17) +
     ' Open evidence-sealed deposit dispute</button>'
@@ -1665,6 +1668,9 @@ export function renderBillScannerAndDocs(flat, me, whenText, scanned = {}, mode 
         icon('Upload', 16) +
         ' Upload File (Photo, PDF, TXT)</button>' +
         '</div>' +
+        '<button type="button" class="outline wide" style="margin:8px 0" data-do="exportDossier">' +
+        icon('FileDown', 16) +
+        ' Export Complete ADR / Tenancy PDF Dossier</button>' +
         (scanned.docPhoto
           ? '<img class="preview" alt="Uploaded submission document" src="' + scanned.docPhoto + '" />'
           : scanned.docFileName

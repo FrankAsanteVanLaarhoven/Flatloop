@@ -29,6 +29,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "node server/start.mjs",
+    "wifi-call-server": "node scripts/wifi-call-server.mjs",
     "test": "node --test tests/*.test.mjs",
     "sync": "npm run build && cap sync",
     "android": "npm run sync && cd android && ./gradlew assembleDebug",

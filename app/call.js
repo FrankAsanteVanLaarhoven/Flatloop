@@ -1,5 +1,5 @@
 import { icon } from './art.js'
-import { escapeHtml, shareText } from './platform.js'
+import { escapeHtml, shareText, nativePickContacts } from './platform.js'
 import { hash } from '../shared/core.mjs'
 
 const CONTACTS_KEY = 'fl.contacts.v1'
@@ -65,6 +65,21 @@ export function parseVCard(text) {
 }
 
 export async function pickDeviceContacts() {
+  const nativeRes = await nativePickContacts().catch(() => null)
+  if (nativeRes) {
+    if (nativeRes.cancelled) return []
+    return (nativeRes.contacts || [])
+      .map((c) => ({
+        id: 'ct_' + Math.random().toString(36).slice(2, 9),
+        name: String(c.name || 'Contact').slice(0, 64),
+        role: String(c.role || 'iPhone Contact').slice(0, 40),
+        phone: String(c.phone || '').slice(0, 26),
+        email: String(c.email || '').slice(0, 80),
+        handle: c.email ? String(c.email).split('@')[0] : 'wifi-link',
+        wifiReady: true,
+      }))
+      .filter((c) => c.name)
+  }
   if (navigator.contacts && typeof navigator.contacts.select === 'function') {
     const props = ['name', 'tel', 'email']
     const picked = await navigator.contacts.select(props, { multiple: true })
@@ -824,7 +839,7 @@ export function renderCallsAndContactsModal(flat, me, contacts, callState, activ
       `<button type="button" class="soft" data-do="callToggleMute">${icon(callState.muted ? 'MicOff' : 'Mic', 16)} ${callState.muted ? 'Unmute' : 'Mute'}</button>` +
       `<button type="button" class="soft" data-do="callToggleCam">${icon(callState.camOff ? 'VideoOff' : 'Video', 16)} ${callState.camOff ? 'Cam On' : 'Cam Off'}</button>` +
       `<button type="button" class="soft" data-do="callFlipCam">${icon('RefreshCw', 16)} Flip Cam</button>` +
-      `<button type="button" class="soft" data-do="callDualCam">${icon('PictureInPicture2', 16)} ${callState.dualCamActive ? 'Single View' : 'Dual-Cam PiP'}</button>` +
+      `<button type="button" class="soft" data-do="nativeDualCam">${icon('PictureInPicture2', 16)} ${callState.dualCamActive ? 'Single View' : 'Dual-Cam PiP'}</button>` +
       `<button type="button" class="soft" data-do="callMinimize">${icon('Minimize2', 16)} Float PiP</button>` +
       `<button type="button" class="soft" data-do="callSystemPip">${icon('ExternalLink', 16)} OS PiP</button>` +
       `<button type="button" class="primary" data-do="callCaptureSnap">${icon('Camera', 16)} Capture Evidence</button>` +
@@ -894,6 +909,10 @@ export function renderCallsAndContactsModal(flat, me, contacts, callState, activ
     `<div class="pair">` +
     `<button type="button" class="primary" data-do="startWifiCall" data-val="walkthrough|${escapeHtml(flat?.name || 'Flat Group')}|${escapeHtml(flat?.emergencyDesk?.officePhone || '')}|ALL">${icon('Video', 16)} Start Live Property Walkthrough (PiP)</button>` +
     `<button type="button" class="soft" data-do="startWifiCall" data-val="audio|${escapeHtml(flat?.name || 'Flat Group')}||ALL">${icon('PhoneCall', 16)} Start Wi-Fi Voice Call</button>` +
+    `</div>` +
+    `<div class="pair" style="margin-top:8px">` +
+    `<button type="button" class="soft" data-do="nativeDualCam">${icon('PictureInPicture2', 15)} Native Dual-Cam PiP (Rear + Front)</button>` +
+    `<button type="button" class="outline" data-do="server">${icon('ExternalLink', 15)} Connect Wi-Fi Call Server</button>` +
     `</div>` +
     `</div>` +
     `<div class="hubCard"><h4>Flatmates in ${escapeHtml(flat?.name || 'Residence')} (No Phone Number Needed)</h4>` +

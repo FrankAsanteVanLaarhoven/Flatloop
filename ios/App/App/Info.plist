@@ -30,6 +30,8 @@
 	<string>Make encrypted Wi-Fi voice and video calls, dictate notes, and use Flatloop Active Voice.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Link your phone contacts so you can call flatmates, family, or property managers over Wi-Fi or phone.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Use Face ID to unlock your Flatloop Digital Access Pass and verified /documents vault.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose a photograph or invoice to attach to your selected housing record.</string>
 	<key>UIApplicationSceneManifest</key>

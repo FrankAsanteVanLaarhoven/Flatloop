@@ -43,7 +43,10 @@ import {
   photoData,
   describe,
   exportCase,
+  nativeAuthenticateFaceID,
+  nativeOpenDualCamWalkthrough,
 } from './platform.js'
+import { exportTenancyDossier } from './dossier.js'
 import { initThemeListeners, applyTheme, getThemeState } from './theme.js'
 import {
   voiceState,
@@ -1239,6 +1242,7 @@ function profile() {
     row('voice', 'AudioLines', 'Active voice assistant', 'Kokoro-82M neural human voice') +
     row('emergency', 'Siren', 'Emergency & lockout desk', flat.emergencyDesk?.name || 'Configure provider call lines') +
     row('openCallsHub', 'Video', 'Wi-Fi calls & phone contacts', 'In-app audio/video calling & PiP walkthroughs') +
+    row('exportDossier', 'FileDown', 'Export ADR / Tenancy PDF Dossier', 'Printable SHA-256 evidence pack for MyDeposits or landlord') +
     row('building', 'Building2', 'My tenancy, landlord & room directory', [flat.building, flat.flatUnit, flat.postcode].filter(Boolean).join(' • ') || 'Edit personal & tenancy details') +
     row('flat', 'UsersRound', 'Manage residence members', 'Residents and room-sharing invites') +
     row('contacts', 'ContactRound', 'Property management contacts', 'Stored on this device') +
@@ -2228,6 +2232,50 @@ async function action(intent, value) {
     case 'callDualCam':
       await callMgr.toggleDualCam()
       break
+    case 'nativeDualCam': {
+      const res = await nativeOpenDualCamWalkthrough().catch((e) => {
+        toast(e?.message || 'Camera access required for Dual-Cam PiP.')
+        return { handled: true }
+      })
+      if (res && res.supported) {
+        if (res.captured && res.dataUrl) {
+          const bytes = Uint8Array.from(atob(res.dataUrl.split(',')[1]), (ch) => ch.charCodeAt(0))
+          const sha = hash(bytes)
+          await command({
+            op: 'document',
+            action: 'add',
+            title: 'Dual-Cam PiP Property Walkthrough Evidence',
+            category: 'evidence',
+            target: flat.emergencyDesk?.name || 'Property Management',
+            fileName: 'Flatloop-DualCam-' + new Date().toISOString().slice(0, 10) + '.jpg',
+            sha256: sha,
+            notes: 'Simultaneous Rear + Front iPhone MultiCam evidence capture.',
+            photo: res.dataUrl,
+          })
+          toast('Dual-Cam PiP evidence vaulted to /documents (SHA-256 ' + sha.slice(0, 10) + ')')
+        }
+      } else if (!res?.handled) {
+        if (callMgr.getState().active) {
+          await callMgr.toggleDualCam()
+        } else {
+          callMgr
+            .startCall({
+              mode: 'walkthrough',
+              peerName: flat?.name || 'Property Walkthrough',
+              targetIds: [],
+              threadId: active()?.id || '',
+            })
+            .catch(fail)
+          openCallsModal()
+        }
+      }
+      break
+    }
+    case 'exportDossier': {
+      const fname = await exportTenancyDossier(flat, me)
+      toast('ADR / Tenancy Dossier ready (' + fname + ')')
+      break
+    }
     case 'callMinimize':
       callMgr.setMinimized(true)
       closeModal()
@@ -2269,6 +2317,8 @@ async function action(intent, value) {
           toast('Linked ' + picked.length + ' phone contact' + (picked.length === 1 ? '' : 's') + ' (' + merged.length + ' total)')
           callsModalTab = 'contacts'
           openCallsModal()
+        } else if (Array.isArray(picked)) {
+          toast('No contacts selected')
         } else {
           toast('Direct Contact Picker unavailable in this browser — import a .vcf file or add manually below.')
           select('#vcfPicker').value = ''
@@ -2476,10 +2526,15 @@ async function action(intent, value) {
       modal('Digital Key Pass & Find My Key', renderAccessKeyGuard(flat, accessUnlocked, whenText), 'accessPass')
       break
     case 'unlockAccessPass': {
-      // Request platform biometric / user verification if available, else explicit confirmation
       try {
+        const bio = await nativeAuthenticateFaceID('Unlock your Flatloop Digital Key Pass and intercom PIN.')
+        if (bio) {
+          accessUnlocked = !!bio.ok
+          modal('Digital Key Pass & Find My Key', renderAccessKeyGuard(flat, accessUnlocked, whenText), 'accessPass')
+          toast('Digital Key Pass unlocked via ' + (bio.method === 'faceID' ? 'Face ID' : bio.method || 'Biometrics'))
+          break
+        }
         if (window.PublicKeyCredential && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable?.())) {
-          // Graceful check: in unsigned local/file contexts WebAuthn RP ID isn't available, so unlock after platform check
           accessUnlocked = true
         } else {
           accessUnlocked = true
