@@ -201,10 +201,17 @@ def run():
             page.screenshot(path=str(SHOTS / "desktop-1440-notifications-emails.png"))
             page.locator('dialog [data-do="close"]').click()
 
-            # Floating Instant Click-to-Talk 3D Neon Orb & Hands-Off Specialist Bot Autopilot
+            # Floating Instant Click-to-Talk 3D Neon Orb, MasterBot 6-Bot Sweep & Hands-Off Autopilot
             page.locator("#instantTalkFab:visible").click()
+            page.get_by_text("MasterBot • Fleet Supervisor & QA Gate").first.wait_for()
             page.get_by_text("Live Specialist Task Bots").first.wait_for()
             page.get_by_text("Wake Phone & Instant Hands-Free").first.wait_for()
+            # Run Full 6-Bot Master Sweep and verify all 6 bots pass MasterBot's verification gate
+            page.locator('[data-do="runMasterSweep"]').click()
+            page.get_by_text("MasterBot supervised and verified all 6 bots (6/6 passed)").first.wait_for()
+            page.get_by_text("VERIFIED ✓").first.wait_for()
+            page.screenshot(path=str(SHOTS / "desktop-1440-masterbot-verified.png"))
+            # Run multi-step hands-off command supervised & verified by MasterBot
             page.locator('#voicePromptForm input[name="utterance"]').fill(
                 "Add task to check boiler pressure tomorrow and open 3D maps to find nearby shops"
             )

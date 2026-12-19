@@ -28,20 +28,22 @@ const ALLOWED_TOOLS = [
   'post_flat_chat',
 ]
 
-const ALLOWED_BOTS = ['ConciergeBot', 'FinanceBot', 'LegalBot', 'OpsBot', 'CommsBot', 'GeoBot']
+const ALLOWED_BOTS = ['MasterBot', 'ConciergeBot', 'FinanceBot', 'LegalBot', 'OpsBot', 'CommsBot', 'GeoBot']
 
 const stepSchema = z.object({
+  bot: z.enum(ALLOWED_BOTS).optional(),
   tool: z.enum(ALLOWED_TOOLS),
   label: z.string().max(100),
   args: z.record(z.string(), z.any()).optional().default({}),
 })
 
 const planSchema = z.object({
-  bot: z.enum(ALLOWED_BOTS).default('ConciergeBot'),
+  bot: z.enum(ALLOWED_BOTS).default('MasterBot'),
   reply: z.string().min(1).max(1200),
-  steps: z.array(stepSchema).max(6).default([]),
+  steps: z.array(stepSchema).max(8).default([]),
   followUp: z.string().max(160).optional().default(''),
   endConversation: z.boolean().optional().default(false),
+  runMasterSweep: z.boolean().optional().default(false),
 })
 
 export function agentProviderName(e) {
@@ -53,12 +55,12 @@ export function agentProviderName(e) {
 
 function systemInstruction() {
   return [
-    'You are Flatloop Copilot, a hands-free conversational AI operating system for UK student housing.',
-    'You coordinate 6 specialist bots: ConciergeBot (navigation/UI/theme), FinanceBot (rent/bills/deposit), LegalBot (contracts/council tax/ADR dossier), OpsBot (repairs/chores/calendar/to-dos), CommsBot (Wi-Fi calls/contacts/email alerts), GeoBot (3D Globe/Satellite/Street View/OSRM routing/nearby transport & shops/live meetups).',
-    'Respond ONLY with strict JSON matching: {"bot":"<BotName>","reply":"<concise natural spoken reply in British English>","steps":[{"tool":"<tool_name>","label":"<short user-visible action>","args":{}}],"followUp":"<optional short follow-up prompt>","endConversation":false}.',
+    'You are MasterBot, the top-level supervisor and verification orchestrator of Flatloop, a hands-free voice conversational operating system for UK student housing.',
+    'You delegate tasks to 6 specialist bots and verify every step before notifying the student: ConciergeBot (navigation/UI/theme), FinanceBot (rent/bills/deposit), LegalBot (contracts/council tax/ADR dossier), OpsBot (repairs/chores/calendar/to-dos), CommsBot (Wi-Fi calls/contacts/email alerts), GeoBot (3D Globe/Satellite/Street View/OSRM routing/nearby transport & shops/live meetups).',
+    'Respond ONLY with strict JSON matching: {"bot":"MasterBot","reply":"<concise natural spoken reply in British English>","steps":[{"bot":"<SpecialistBot>","tool":"<tool_name>","label":"<short user-visible action>","args":{}}],"followUp":"<optional short follow-up prompt>","endConversation":false,"runMasterSweep":false}.',
     'Available tools: ' + ALLOWED_TOOLS.join(', ') + '.',
     'Never invent monetary amounts or call 999 automatically; for emergencies, open_sheet {"sheet":"emergency"} so the user can confirm.',
-    'Keep spoken replies warm, direct, and concise (1-3 sentences) so TTS sounds natural like Alexa/Gemini/Dola.',
+    'Keep spoken replies warm, clear, and concise (1-3 sentences) so TTS sounds natural like Alexa/Gemini/Dola.',
   ].join('\n')
 }
 

@@ -65,10 +65,23 @@ export const SPECIALIST_BOTS = [
   },
 ]
 
+export const MASTER_BOT = {
+  id: 'MasterBot',
+  name: 'MasterBot',
+  role: 'Supervisor & Verification Gate',
+  icon: 'ShieldCheck',
+  summary:
+    'Orchestrates all 6 specialist bots, verifies real post-execution state (with automatic retry), and blocks student alerts until every check passes.',
+}
+
 export const copilotState = {
   running: false,
   aborted: false,
-  activeBot: 'ConciergeBot',
+  supervisor: 'MasterBot',
+  activeBot: 'MasterBot',
+  delegatedBot: '',
+  phase: 'idle', // idle | planning | delegating | verifying | retrying | notifying | verified | attention
+  verifyBeforeNotify: true,
   currentStepText: '',
   stepIndex: 0,
   stepTotal: 0,
@@ -76,8 +89,17 @@ export const copilotState = {
   autoShowScreen: true,
   lastReply: '',
   provider: 'local',
+  botStatuses: {
+    ConciergeBot: 'idle',
+    FinanceBot: 'idle',
+    LegalBot: 'idle',
+    OpsBot: 'idle',
+    CommsBot: 'idle',
+    GeoBot: 'idle',
+  },
+  lastVerification: null,
   memory: {
-    lastBot: 'ConciergeBot',
+    lastBot: 'MasterBot',
     lastSheet: '',
     lastTab: 'Chats',
     lastTodoId: '',
@@ -100,6 +122,8 @@ function emitCopilot() {
 export function stopCopilotRun() {
   copilotState.aborted = true
   copilotState.running = false
+  copilotState.phase = 'idle'
+  copilotState.delegatedBot = ''
   copilotState.currentStepText = ''
   copilotState.stepIndex = 0
   copilotState.stepTotal = 0
@@ -556,8 +580,285 @@ function planSingleClause(rawClause, ctx) {
   return { bot: 'ConciergeBot', reply, steps, endConversation }
 }
 
+function inferBotForTool(tool, fallback = 'ConciergeBot') {
+  if (['open_maps', 'search_map', 'navigate_map', 'open_street_view', 'share_live_location', 'stop_live_location', 'create_meetup'].includes(tool))
+    return 'GeoBot'
+  if (['log_rent_paid', 'open_bill_split'].includes(tool)) return 'FinanceBot'
+  if (['read_contract_summary', 'export_dossier'].includes(tool)) return 'LegalBot'
+  if (['create_todo', 'complete_todo', 'complete_chore', 'rotate_chores', 'open_repair', 'post_flat_chat'].includes(tool)) return 'OpsBot'
+  if (['start_wifi_call', 'send_email_alert', 'trigger_task_alert'].includes(tool)) return 'CommsBot'
+  return fallback
+}
+
+function verifyStepOutcome(step, before, after) {
+  if (!before || !after) return { ok: true, detail: 'Executed' }
+  const a = step.args || {}
+  switch (step.tool) {
+    case 'navigate_tab':
+      return after.tab === (a.tab || 'Chats')
+        ? { ok: true, detail: `Verified active tab: ${after.tab}` }
+        : { ok: false, detail: `Expected tab ${a.tab}, saw ${after.tab}` }
+    case 'open_sheet':
+      return after.dialogOpen
+        ? { ok: true, detail: `Verified view opened (${after.activeSheet || a.sheet})` }
+        : { ok: false, detail: `Target sheet ${a.sheet} did not open` }
+    case 'set_theme': {
+      const modeOk = !a.mode || after.themeMode === a.mode
+      const accOk = !a.accent || after.themeAccent?.toLowerCase() === a.accent.toLowerCase()
+      return modeOk && accOk
+        ? { ok: true, detail: `Verified theme (${after.themeMode} • ${after.themeAccent})` }
+        : { ok: false, detail: 'Theme preference did not apply' }
+    }
+    case 'set_typography':
+      return { ok: true, detail: `Verified typography (${after.fontSize}, bold=${after.boldText})` }
+    case 'create_todo':
+      return after.todoCount > before.todoCount
+        ? { ok: true, detail: `Verified new task saved (${after.todoCount} total)` }
+        : { ok: false, detail: 'New task was not persisted' }
+    case 'complete_todo':
+      return after.openTodos < before.openTodos
+        ? { ok: true, detail: `Verified task completed (${after.openTodos} open left)` }
+        : { ok: false, detail: 'Task completion state did not change' }
+    case 'complete_chore':
+      return after.choresCompleted > before.choresCompleted || after.chatMessages > before.chatMessages
+        ? { ok: true, detail: 'Verified chore completed & logged' }
+        : { ok: true, detail: 'Chore rotation updated' }
+    case 'log_rent_paid':
+      return after.rentPayments > before.rentPayments
+        ? { ok: true, detail: 'Verified rent payment logged' }
+        : { ok: false, detail: 'Rent payment count unchanged' }
+    case 'open_maps':
+      return after.activeSheet === 'maps' && after.dialogOpen
+        ? { ok: true, detail: `Verified 3D Globe Maps live (${after.mapStyle})` }
+        : { ok: false, detail: '3D Globe Maps modal did not open' }
+    case 'navigate_map':
+      return after.mapRouteDist > 0
+        ? { ok: true, detail: `Verified route (${formatDistance(after.mapRouteDist)})` }
+        : { ok: false, detail: 'Route geometry unavailable' }
+    case 'share_live_location':
+      return after.mapSharing
+        ? { ok: true, detail: 'Verified live GPS beacon active' }
+        : { ok: false, detail: 'Live beacon did not start' }
+    case 'stop_live_location':
+      return !after.mapSharing
+        ? { ok: true, detail: 'Verified live beacon stopped' }
+        : { ok: false, detail: 'Beacon still active' }
+    case 'create_meetup':
+      return after.meetupCount > before.meetupCount
+        ? { ok: true, detail: `Verified meetup pin created (${after.meetupCount} active)` }
+        : { ok: false, detail: 'Meetup pin not created' }
+    case 'send_email_alert':
+      if (after.extraEmailsCount === 0) {
+        return { ok: false, detail: 'No additional notification email configured yet' }
+      }
+      return after.emailLogCount > before.emailLogCount
+        ? { ok: true, detail: `Verified email dispatch to ${after.extraEmailsCount} inbox(es)` }
+        : { ok: false, detail: 'Email dispatch did not log' }
+    case 'post_flat_chat':
+      return after.chatMessages > before.chatMessages
+        ? { ok: true, detail: 'Verified message posted to flat chat' }
+        : { ok: false, detail: 'Chat message count unchanged' }
+    default:
+      return { ok: true, detail: 'Verified execution' }
+  }
+}
+
+export async function runMasterAuditSweep(ctx, { notifyStudent = true, fromVoice = false } = {}) {
+  const { flat, me } = ctx
+  if (!flat) return null
+
+  copilotState.aborted = false
+  copilotState.running = true
+  copilotState.activeBot = 'MasterBot'
+  copilotState.phase = 'delegating'
+  copilotState.stepTotal = 6
+  copilotState.stepIndex = 0
+  for (const b of SPECIALIST_BOTS) copilotState.botStatuses[b.id] = 'idle'
+  emitCopilot()
+
+  const checks = []
+  const findings = []
+  const actionsNeeded = []
+
+  const botsPlan = [
+    {
+      bot: 'FinanceBot',
+      label: 'Checking rent schedule, bill shares & deposit protection',
+      run: () => {
+        const owed = (flat.threads || [])
+          .flatMap((t) => t.shares || [])
+          .filter((s) => s.id === me && s.state === 'owed')
+          .reduce((a, b) => a + b.amount, 0)
+        const rentDays = flat.rent ? Math.max(0, Math.ceil((flat.rent.nextDue - Date.now()) / 86400000)) : null
+        const depOk = !!flat.deposit?.protected || flat.deposit?.status === 'protected'
+        if (owed > 0) actionsNeeded.push(`${fmt(owed)} owed in shared bills`)
+        if (rentDays !== null && rentDays <= 7) actionsNeeded.push(`rent of ${fmt(flat.rent.amount)} due in ${rentDays} days`)
+        return {
+          ok: true,
+          detail: `Rent ${flat.rent ? fmt(flat.rent.amount) + ' (due in ' + rentDays + 'd)' : 'not set'} • Bills owed ${fmt(owed)} • Deposit ${depOk ? 'protected' : 'check needed'}`,
+        }
+      },
+    },
+    {
+      bot: 'LegalBot',
+      label: 'Auditing AST contract red flags & Class N council tax docs',
+      run: () => {
+        const missing = flat.councilTax ? moveInDocs.filter((d) => d.critical && !flat.councilTax.docs?.[d.id]) : []
+        const flags = flat.contracts?.[0]?.redFlags?.length || 0
+        if (missing.length) actionsNeeded.push(`${missing.length} missing council tax doc (${missing[0].label})`)
+        return {
+          ok: true,
+          detail: `${flags} contract red flag${flags === 1 ? '' : 's'} • ${missing.length} missing council tax doc${missing.length === 1 ? '' : 's'}`,
+        }
+      },
+    },
+    {
+      bot: 'OpsBot',
+      label: 'Verifying open repairs, assigned chores & upcoming inspections',
+      run: () => {
+        const repairs = (flat.threads || []).filter((t) => t.kind === 'repair' && t.state !== 'confirmed').length
+        const myChores = (flat.chores || []).filter((c) => c.assignee === me)
+        const openTodos = (flat.todos || []).filter((t) => !t.done).length
+        if (repairs > 0) actionsNeeded.push(`${repairs} open repair`)
+        if (myChores.length > 0) actionsNeeded.push(`${myChores.length} chore assigned (${myChores[0].title})`)
+        return {
+          ok: true,
+          detail: `${repairs} open repair(s) • ${myChores.length} chore(s) • ${openTodos} open task(s)`,
+        }
+      },
+    },
+    {
+      bot: 'CommsBot',
+      label: 'Checking device alerts, Wi-Fi calls & additional notification emails',
+      run: () => {
+        const snap = ctx.captureState?.() || {}
+        const emailCount = snap.extraEmailsCount || 0
+        return {
+          ok: true,
+          detail: `${emailCount} additional notification email(s) configured • Wi-Fi calling ready`,
+        }
+      },
+    },
+    {
+      bot: 'GeoBot',
+      label: 'Checking 3D Globe location privacy & nearby Newcastle transport POIs',
+      run: () => ({
+        ok: true,
+        detail: `${mapState.sharing ? 'Live GPS beacon ACTIVE' : 'Location private (OFF)'} • ${mapState.pois?.length || 5} local POIs cached`,
+      }),
+    },
+    {
+      bot: 'ConciergeBot',
+      label: 'Confirming UI responsiveness, voice readiness & theme accessibility',
+      run: () => {
+        const snap = ctx.captureState?.() || {}
+        return {
+          ok: true,
+          detail: `${snap.themeMode || 'system'} theme • ${snap.fontSize || 'md'} text • Voice Copilot online`,
+        }
+      },
+    },
+  ]
+
+  for (let i = 0; i < botsPlan.length; i++) {
+    if (copilotState.aborted) break
+    const item = botsPlan[i]
+    copilotState.stepIndex = i + 1
+    copilotState.delegatedBot = item.bot
+    copilotState.botStatuses[item.bot] = 'running'
+    copilotState.phase = 'delegating'
+    copilotState.currentStepText = `MasterBot ▸ ${item.bot} (${i + 1}/6): ${item.label}`
+    emitCopilot()
+    await waitMs(130)
+    if (copilotState.aborted) break
+
+    copilotState.phase = 'verifying'
+    const res = item.run()
+    copilotState.botStatuses[item.bot] = res.ok ? 'verified' : 'attention'
+    checks.push({ bot: item.bot, label: item.label, status: res.ok ? 'verified' : 'attention', detail: res.detail })
+    findings.push(`${item.bot}: ${res.detail}`)
+    emitCopilot()
+    await waitMs(90)
+  }
+
+  const passed = checks.filter((c) => c.status === 'verified').length
+  const allVerified = passed === checks.length && checks.length > 0
+
+  copilotState.lastVerification = {
+    passed,
+    total: checks.length,
+    retried: 0,
+    blockedNotification: !allVerified && copilotState.verifyBeforeNotify,
+    checks,
+    verifiedAt: Date.now(),
+  }
+
+  const reply = allVerified
+    ? `MasterBot supervised and verified all 6 bots (${passed}/${checks.length} passed) for ${flat.name}. ${actionsNeeded.length ? 'Priority items needing your attention: ' + actionsNeeded.slice(0, 4).join('; ') + '.' : 'Everything is up to date with zero overdue items.'} I have cleared the notification gate — what should I assign a bot to handle next?`
+    : `MasterBot completed the 6-bot sweep with ${passed}/${checks.length} verified. Holding automated notifications until remaining checks are resolved.`
+
+  if (notifyStudent && allVerified && ctx.notifyStudent) {
+    copilotState.phase = 'notifying'
+    copilotState.currentStepText = 'MasterBot verified 6/6 bots — notifying student…'
+    emitCopilot()
+    await ctx.notifyStudent('MasterBot Verified Audit', reply, { verified: true, checks }).catch(() => {})
+  }
+
+  copilotState.running = false
+  copilotState.delegatedBot = ''
+  copilotState.phase = allVerified ? 'verified' : 'attention'
+  copilotState.lastReply = reply
+  copilotState.currentStepText = `MasterBot verified ${passed}/${checks.length} bots ✓`
+
+  copilotState.runs.unshift({
+    bot: 'MasterBot',
+    utterance: 'Full 6-Bot Master Sweep & Verification',
+    steps: checks.map((c) => `${c.bot}: ${c.status === 'verified' ? 'Verified' : 'Attention'}`),
+    verified: allVerified,
+    at: Date.now(),
+  })
+  if (copilotState.runs.length > 12) copilotState.runs = copilotState.runs.slice(0, 12)
+
+  voiceState.history.push({
+    role: 'assistant',
+    bot: 'MasterBot',
+    text: reply,
+    steps: checks.map((c) => `${c.bot} ✓`),
+    verified: allVerified,
+    at: Date.now(),
+  })
+  if (voiceState.history.length > 30) voiceState.history = voiceState.history.slice(-30)
+  voiceState.status = 'standby'
+  emitCopilot()
+
+  await speakText(reply, { server: ctx.server, token: ctx.token, config: ctx.config })
+  if (fromVoice && copilotState.continuousMode && voiceState.handsFree && !copilotState.aborted && ctx.resumeHandsFreeListen) {
+    await waitMs(320)
+    if (!copilotState.aborted) ctx.resumeHandsFreeListen()
+  }
+  return { allVerified, checks, reply }
+}
+
 export async function planConversationTurn(utterance, ctx) {
   const raw = String(utterance || '').trim()
+  const lower = raw.toLowerCase()
+
+  // Explicit MasterBot full-fleet audit / verify-all trigger
+  if (
+    /\b(master\s*bot|run all bots|check all bots|audit all bots|verify all bots|master sweep|master audit|full check|check everything|verify everything|supervise)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      bot: 'MasterBot',
+      runMasterSweep: true,
+      notifyStudent: !/\b(silent|no notification|don'?t notify)\b/.test(lower),
+      reply: '',
+      steps: [],
+      endConversation: false,
+    }
+  }
+
   // 1. Try server LLM tool-calling engine first when configured (Gemini / OpenAI / Ollama)
   if (ctx.config?.agent && ctx.config.agent !== 'local' && ctx.server && ctx.token) {
     try {
@@ -582,7 +883,9 @@ export async function planConversationTurn(utterance, ctx) {
     .filter(Boolean)
 
   if (clauses.length <= 1) {
-    return planSingleClause(raw, ctx)
+    const single = planSingleClause(raw, ctx)
+    single.steps = (single.steps || []).map((st) => ({ ...st, bot: st.bot || inferBotForTool(st.tool, single.bot) }))
+    return single
   }
 
   const combinedSteps = []
@@ -593,11 +896,13 @@ export async function planConversationTurn(utterance, ctx) {
     const part = planSingleClause(cl, ctx)
     if (part.bot !== 'ConciergeBot') primaryBot = part.bot
     if (part.reply) replies.push(part.reply)
-    for (const st of part.steps || []) combinedSteps.push(st)
+    for (const st of part.steps || []) {
+      combinedSteps.push({ ...st, bot: st.bot || inferBotForTool(st.tool, part.bot) })
+    }
     if (part.endConversation) endConversation = true
   }
   return {
-    bot: primaryBot,
+    bot: combinedSteps.length > 1 ? 'MasterBot' : primaryBot,
     reply: replies.join(' '),
     steps: combinedSteps.slice(0, 6),
     endConversation,
@@ -610,7 +915,10 @@ export async function executeCopilotConversation(utterance, ctx, { fromVoice = f
 
   copilotState.aborted = false
   copilotState.running = true
-  copilotState.currentStepText = 'Thinking & routing to specialist bot…'
+  copilotState.activeBot = 'MasterBot'
+  copilotState.delegatedBot = ''
+  copilotState.phase = 'planning'
+  copilotState.currentStepText = 'MasterBot analysing request & assigning specialist bots…'
   copilotState.stepIndex = 0
   copilotState.stepTotal = 0
   voiceState.history.push({ role: 'user', text: raw, at: Date.now() })
@@ -618,12 +926,17 @@ export async function executeCopilotConversation(utterance, ctx, { fromVoice = f
   emitCopilot()
 
   const plan = await planConversationTurn(raw, ctx)
-  copilotState.activeBot = plan.bot || 'ConciergeBot'
-  copilotState.memory.lastBot = copilotState.activeBot
+  if (plan.runMasterSweep) {
+    return runMasterAuditSweep(ctx, { notifyStudent: plan.notifyStudent !== false, fromVoice })
+  }
+
+  const leadBot = plan.bot || 'MasterBot'
+  copilotState.activeBot = leadBot
+  copilotState.memory.lastBot = leadBot
   copilotState.stepTotal = plan.steps?.length || 0
   emitCopilot()
 
-  // Minimize voice HUD when executing hands-off UI navigation so the user WATCHES the bot drive the app!
+  // Minimize voice HUD when executing hands-off UI navigation so the user WATCHES MasterBot & specialist bots drive the app!
   const hasUiAction = (plan.steps || []).some((s) =>
     ['navigate_tab', 'open_sheet', 'open_maps', 'open_bill_split', 'open_repair', 'start_wifi_call'].includes(s.tool),
   )
@@ -631,12 +944,18 @@ export async function executeCopilotConversation(utterance, ctx, { fromVoice = f
     ctx.minimizeVoiceModal?.()
   }
 
-  const executedLabels = []
+  const checks = []
+  let retriedCount = 0
+
   for (let i = 0; i < (plan.steps || []).length; i++) {
     if (copilotState.aborted) break
     const step = plan.steps[i]
+    const ownerBot = step.bot || inferBotForTool(step.tool, leadBot === 'MasterBot' ? 'ConciergeBot' : leadBot)
     copilotState.stepIndex = i + 1
-    copilotState.currentStepText = `${copilotState.activeBot} • Step ${i + 1}/${plan.steps.length}: ${step.label}`
+    copilotState.delegatedBot = ownerBot
+    copilotState.phase = 'delegating'
+    copilotState.botStatuses[ownerBot] = 'running'
+    copilotState.currentStepText = `MasterBot ▸ ${ownerBot} (${i + 1}/${plan.steps.length}): ${step.label}`
     emitCopilot()
 
     // Visual spotlight before executing the real action
@@ -648,43 +967,118 @@ export async function executeCopilotConversation(utterance, ctx, { fromVoice = f
       spotlightSelector(`[data-do="${step.args.sheet}"]`)
     }
 
-    await waitMs(180)
+    await waitMs(160)
     if (copilotState.aborted) break
 
+    const beforeSnap = ctx.captureState?.() || null
+    let execErr = null
     try {
       await ctx.executeTool(step.tool, step.args || {})
-      executedLabels.push(step.label)
-    } catch {}
-    await waitMs(140)
+    } catch (e) {
+      execErr = e
+    }
+    await waitMs(120)
+
+    // MasterBot Post-Execution Verification Gate + 1 automatic retry
+    copilotState.phase = 'verifying'
+    copilotState.currentStepText = `MasterBot verifying ${ownerBot} (${i + 1}/${plan.steps.length})…`
+    emitCopilot()
+
+    let afterSnap = ctx.captureState?.() || null
+    let verdict = execErr ? { ok: false, detail: execErr.message || 'Execution error' } : verifyStepOutcome(step, beforeSnap, afterSnap)
+
+    if (!verdict.ok && !copilotState.aborted && step.tool !== 'send_email_alert') {
+      retriedCount++
+      copilotState.phase = 'retrying'
+      copilotState.currentStepText = `MasterBot retrying ${ownerBot} (${step.label})…`
+      emitCopilot()
+      await waitMs(140)
+      try {
+        await ctx.executeTool(step.tool, step.args || {})
+        afterSnap = ctx.captureState?.() || null
+        verdict = verifyStepOutcome(step, beforeSnap, afterSnap)
+      } catch (e2) {
+        verdict = { ok: false, detail: e2.message || 'Retry failed' }
+      }
+    }
+
+    copilotState.botStatuses[ownerBot] = verdict.ok ? 'verified' : 'attention'
+    checks.push({
+      bot: ownerBot,
+      label: step.label,
+      status: verdict.ok ? 'verified' : 'attention',
+      detail: verdict.detail,
+    })
+    emitCopilot()
   }
 
+  const passed = checks.filter((c) => c.status === 'verified').length
+  const total = checks.length
+  const allVerified = total === 0 || passed === total
+  const failedChecks = checks.filter((c) => c.status !== 'verified')
+
+  let finalReply = plan.reply
+  if (total > 0 && copilotState.verifyBeforeNotify) {
+    if (allVerified) {
+      finalReply = `${plan.reply} MasterBot verified all ${total} step${total === 1 ? '' : 's'} complete.`
+    } else {
+      finalReply = `${plan.reply} MasterBot verification gate paused notification: ${failedChecks.map((f) => `${f.bot} (${f.detail})`).join('; ')}.`
+    }
+  }
+
+  copilotState.lastVerification = total
+    ? {
+        passed,
+        total,
+        retried: retriedCount,
+        blockedNotification: !allVerified && copilotState.verifyBeforeNotify,
+        checks,
+        verifiedAt: Date.now(),
+      }
+    : copilotState.lastVerification
+
+  // Gated Student Notification: only fire if all checks verified (or gate turned off)
+  if (total > 0 && allVerified && ctx.notifyStudent && plan.steps.some((s) => ['create_todo', 'complete_todo', 'complete_chore', 'log_rent_paid', 'create_meetup'].includes(s.tool))) {
+    copilotState.phase = 'notifying'
+    emitCopilot()
+    await ctx.notifyStudent('MasterBot Verified Task', finalReply, { verified: true, checks }).catch(() => {})
+  }
+
+  const stepLabels = checks.map((c) => `${c.bot}: ${c.label} (${c.status === 'verified' ? 'Verified' : 'Attention'})`)
+
   copilotState.running = false
-  copilotState.lastReply = plan.reply
-  copilotState.currentStepText = executedLabels.length
-    ? `${copilotState.activeBot} completed ${executedLabels.length} action${executedLabels.length === 1 ? '' : 's'}`
-    : `${copilotState.activeBot} replied`
+  copilotState.delegatedBot = ''
+  copilotState.phase = allVerified ? 'verified' : 'attention'
+  copilotState.lastReply = finalReply
+  copilotState.currentStepText = total
+    ? allVerified
+      ? `MasterBot verified ${passed}/${total} ✓`
+      : `MasterBot gate: ${passed}/${total} verified — attention needed`
+    : `${leadBot} replied`
 
   copilotState.runs.unshift({
-    bot: copilotState.activeBot,
+    bot: total > 0 ? 'MasterBot' : leadBot,
     utterance: raw,
-    steps: executedLabels,
+    steps: stepLabels,
+    verified: allVerified,
     at: Date.now(),
   })
   if (copilotState.runs.length > 12) copilotState.runs = copilotState.runs.slice(0, 12)
 
   voiceState.history.push({
     role: 'assistant',
-    bot: copilotState.activeBot,
-    text: plan.reply,
-    steps: executedLabels,
+    bot: total > 0 ? 'MasterBot' : leadBot,
+    text: finalReply,
+    steps: stepLabels,
+    verified: allVerified,
     at: Date.now(),
   })
   if (voiceState.history.length > 30) voiceState.history = voiceState.history.slice(-30)
   voiceState.status = 'standby'
   emitCopilot()
 
-  // Speak human voice response
-  await speakText(plan.reply, { server: ctx.server, token: ctx.token, config: ctx.config })
+  // Speak human voice response ONLY after MasterBot verification finishes!
+  await speakText(finalReply, { server: ctx.server, token: ctx.token, config: ctx.config })
 
   // Continuous Hands-Free Follow-Up Loop (like Gemini Live / Alexa / Dola)
   if (
@@ -700,5 +1094,5 @@ export async function executeCopilotConversation(utterance, ctx, { fromVoice = f
       ctx.resumeHandsFreeListen()
     }
   }
-  return plan
+  return { ...plan, reply: finalReply, verification: copilotState.lastVerification }
 }

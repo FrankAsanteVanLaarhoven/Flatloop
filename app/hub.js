@@ -21,7 +21,7 @@ import { icon } from './art.js'
 import { escapeHtml } from './platform.js'
 import { getThemeState, resolvedScheme, themePresets, fontScaleOptions } from './theme.js'
 import { voiceState, kokoroVoices, speechRecognitionAvailable } from './voice.js'
-import { SPECIALIST_BOTS, copilotState } from './bots.js'
+import { MASTER_BOT, SPECIALIST_BOTS, copilotState } from './bots.js'
 
 function daysUntil(ts) {
   if (!ts) return null
@@ -156,8 +156,8 @@ export function renderVoiceHud(config = {}) {
   const srOk = speechRecognitionAvailable()
   const agentTag =
     config.agent && config.agent !== 'local'
-      ? config.agent.toUpperCase() + ' LIVE COPILOT'
-      : 'AUTONOMOUS COPILOT READY'
+      ? 'MASTERBOT • ' + config.agent.toUpperCase() + ' LIVE'
+      : 'MASTERBOT SUPERVISOR READY'
   const engineLabel =
     voiceState.engine === 'kokoro' && voiceState.kokoroReady
       ? 'KOKORO-82M NEURAL • ' + agentTag
@@ -165,26 +165,83 @@ export function renderVoiceHud(config = {}) {
         ? 'NEURAL TTS • ' + agentTag
         : agentTag
   const statusText = copilotState.running
-    ? copilotState.currentStepText || `${copilotState.activeBot} executing…`
+    ? copilotState.currentStepText || `MasterBot supervising ${copilotState.delegatedBot || 'bots'}…`
     : {
-        standby: 'Ready — speak naturally or ask any bot to do a task',
-        listening: voiceState.interim ? '“' + voiceState.interim + '”' : 'Listening… ask a question or command a bot',
-        thinking: 'Routing to specialist bot…',
-        speaking: 'Speaking response… tap orb to interrupt',
+        standby: 'MasterBot ready — speak naturally to delegate & verify any task',
+        listening: voiceState.interim ? '“' + voiceState.interim + '”' : 'Listening… MasterBot will assign & verify bots',
+        thinking: 'MasterBot planning & delegating…',
+        speaking: 'MasterBot speaking verified update… tap orb to pause',
         loading: voiceState.kokoroProgress || 'Loading Kokoro-82M neural voice…',
       }[voiceState.status]
 
+  const vLast = copilotState.lastVerification
+  const masterPhaseLabel =
+    copilotState.phase === 'verifying'
+      ? 'VERIFYING…'
+      : copilotState.phase === 'retrying'
+        ? 'AUTO-RETRYING'
+        : copilotState.phase === 'delegating'
+          ? 'DELEGATING'
+          : copilotState.phase === 'verified'
+            ? 'VERIFIED ✓'
+            : copilotState.phase === 'attention'
+              ? 'GATE HELD'
+              : 'GATE ARMED'
+
+  const masterLedgerHtml = vLast?.checks?.length
+    ? '<div style="margin-top:8px;display:flex;flex-direction:column;gap:5px">' +
+      vLast.checks
+        .slice(0, 6)
+        .map(
+          (c) =>
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;padding:5px 8px;border-radius:10px;background:var(--surface-elev);border:1px solid var(--stroke)">' +
+            '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>' +
+            escapeHtml(c.bot) +
+            '</strong> • ' +
+            escapeHtml(c.detail || c.label) +
+            '</span>' +
+            '<span class="pill" style="flex-shrink:0;font-size:10.5px">' +
+            (c.status === 'verified' ? 'VERIFIED ✓' : 'ATTENTION') +
+            '</span></div>',
+        )
+        .join('') +
+      '</div>'
+    : ''
+
   const botCardsHtml =
+    '<div class="cardBlock masterCard" style="margin-bottom:12px">' +
+    '<div class="cardTop"><span class="cardTitle">' +
+    icon(MASTER_BOT.icon, 16) +
+    ' MasterBot • Fleet Supervisor & QA Gate</span><span class="pill">' +
+    escapeHtml(masterPhaseLabel) +
+    '</span></div>' +
+    '<small class="muted" style="display:block;margin-bottom:8px">' +
+    escapeHtml(MASTER_BOT.summary) +
+    '</small>' +
+    '<div class="pair" style="flex-wrap:wrap">' +
+    '<button type="button" class="primary" style="flex:1" data-do="runMasterSweep">' +
+    icon('ShieldCheck', 15) +
+    ' Run 6-Bot Master Sweep & Verify</button>' +
+    '<button type="button" class="chipBtn ' +
+    (copilotState.verifyBeforeNotify ? 'active' : 'subtle') +
+    '" data-do="toggleMasterGate">Verify Gate: ' +
+    (copilotState.verifyBeforeNotify ? 'ON' : 'OFF') +
+    '</button>' +
+    '</div>' +
+    masterLedgerHtml +
+    '</div>' +
     '<div class="cardBlock" style="margin-bottom:12px">' +
     '<div class="cardTop"><span class="cardTitle">' +
     icon('Cpu', 16) +
-    ' Live Specialist Task Bots</span><span class="pill">6 Bots Ready</span></div>' +
-    '<small class="muted" style="display:block;margin-bottom:8px">Tap any bot or speak naturally — bots navigate tabs, click through pages, execute tasks, and show you live results hands-off.</small>' +
+    ' Live Specialist Task Bots (Supervised)</span><span class="pill">6 Bots Ready</span></div>' +
+    '<small class="muted" style="display:block;margin-bottom:8px">MasterBot routes your voice commands to the right bot, checks its completed state, and retries automatically before notifying you.</small>' +
     '<div class="botGrid">' +
-    SPECIALIST_BOTS.map(
-      (b) =>
+    SPECIALIST_BOTS.map((b) => {
+      const st = copilotState.botStatuses?.[b.id] || 'idle'
+      const badge = st === 'verified' ? ' ✓' : st === 'running' ? ' • LIVE' : st === 'attention' ? ' !' : ''
+      return (
         '<button type="button" class="botCard' +
-        (copilotState.activeBot === b.id ? ' active' : '') +
+        (copilotState.delegatedBot === b.id || copilotState.activeBot === b.id || st === 'verified' ? ' active' : '') +
         '" data-do="runSpecialistBot" data-val="' +
         escapeHtml(b.id) +
         '">' +
@@ -194,12 +251,13 @@ export function renderVoiceHud(config = {}) {
         icon(b.icon, 16) +
         '</span>' +
         '<span style="min-width:0;text-align:left"><strong style="display:block;font-size:12.5px">' +
-        escapeHtml(b.name) +
+        escapeHtml(b.name + badge) +
         '</strong><small class="muted" style="display:block;font-size:11px;line-height:1.25">' +
         escapeHtml(b.role) +
         '</small></span>' +
-        '</button>',
-    ).join('') +
+        '</button>'
+      )
+    }).join('') +
     '</div></div>'
 
   return (
@@ -298,13 +356,13 @@ export function renderVoiceHud(config = {}) {
     '<div class="voiceChips">' +
     [
       'Give me my residence briefing',
+      'Master Bot, run a full check across all 6 bots',
       'Switch to dark mode and open 3D maps to find nearby shops',
       'Navigate walking to Central Station and read directions',
       'Audit my tenancy contract and red flags',
       'Complete my first chore and email a reminder',
       'Share my live location to meet up',
       'Add task to check boiler pressure tomorrow',
-      'I am locked out of my flat',
     ]
       .map((p) => '<button type="button" data-do="voiceQuick" data-val="' + escapeHtml(p) + '">' + escapeHtml(p) + '</button>')
       .join('') +

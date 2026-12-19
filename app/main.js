@@ -90,6 +90,7 @@ import {
   stopCopilotRun,
   clearCopilotBanner,
   executeCopilotConversation,
+  runMasterAuditSweep,
 } from './bots.js'
 import {
   renderThemeStudio,
@@ -1168,9 +1169,9 @@ function hubRows() {
     ) +
     row(
       'voice',
-      'Cpu',
-      'Autonomous bots & voice copilot',
-      '6 specialist bots (GeoBot, FinanceBot, LegalBot, OpsBot, CommsBot, ConciergeBot)',
+      'ShieldCheck',
+      'MasterBot & 6 autonomous bots',
+      'Supervised voice copilot • verifies every bot before notifying you',
       'voice',
       'contract',
     ) +
@@ -1480,10 +1481,20 @@ function renderCopilotBar() {
   bar.innerHTML =
     '<div class="copilotBarMain">' +
     '<span class="copilotBotPill">' +
-    icon('Cpu', 13) +
+    icon('ShieldCheck', 13) +
     ' ' +
-    escapeHtml(copilotState.activeBot) +
-    (copilotState.running ? ' • LIVE' : ' • READY') +
+    escapeHtml(
+      copilotState.delegatedBot
+        ? `MasterBot ▸ ${copilotState.delegatedBot}`
+        : copilotState.activeBot || 'MasterBot',
+    ) +
+    (copilotState.running
+      ? copilotState.phase === 'verifying'
+        ? ' • VERIFYING'
+        : ' • LIVE'
+      : copilotState.phase === 'verified'
+        ? ' • VERIFIED ✓'
+        : ' • READY') +
     '</span>' +
     '<span class="copilotStepTxt">' +
     escapeHtml(copilotState.currentStepText || copilotState.lastReply) +
@@ -3321,6 +3332,20 @@ async function action(intent, value) {
       if (bot) await runVoiceCommand(bot.mission, false)
       break
     }
+    case 'runMasterSweep': {
+      await runVoiceCommand('Master Bot, run a full check across all 6 bots', false)
+      break
+    }
+    case 'toggleMasterGate': {
+      copilotState.verifyBeforeNotify = !copilotState.verifyBeforeNotify
+      if (activeSheet === 'voice') modal('Flatloop Copilot & Bots', renderVoiceHud(config), 'voice')
+      toast(
+        copilotState.verifyBeforeNotify
+          ? 'MasterBot verification gate ON — checks all bots before notifying you'
+          : 'MasterBot verification gate relaxed',
+      )
+      break
+    }
     case 'copilotStop':
       stopCopilotRun()
       stopVoiceAll()
@@ -4764,6 +4789,38 @@ async function working(t) {
     }
   }
 }
+function captureCopilotState() {
+  const th = getThemeState()
+  const g = group()
+  return {
+    tab,
+    activeSheet,
+    dialogOpen: !!dialog.open,
+    themeMode: th.mode,
+    themeAccent: th.accent,
+    fontSize: th.fontSize,
+    boldText: !!th.boldText,
+    todoCount: (flat?.todos || []).length,
+    openTodos: (flat?.todos || []).filter((t) => !t.done).length,
+    choresCompleted: (flat?.chores || []).reduce((n, c) => n + (c.lastDoneAt ? 1 : 0), 0),
+    rentPayments: (flat?.rent?.payments || []).length,
+    chatMessages: (g?.events || []).length,
+    mapOpen: activeSheet === 'maps' && !!dialog.open,
+    mapStyle: mapState.style,
+    mapRouteDist: mapState.route?.distanceM || 0,
+    mapSharing: !!mapState.sharing,
+    meetupCount: (mapState.meetups || []).length,
+    extraEmailsCount: getExtraAlertEmails().length,
+    emailLogCount: getEmailAlertLog().length,
+  }
+}
+async function notifyStudentVerified(title, body) {
+  await fireInstantAlert('Flatloop • ' + title, body, { home: flat?.id || '' }).catch(() => {})
+  const emails = getExtraAlertEmails().map((e) => e.email)
+  if (emails.length) {
+    await dispatchAlertToEmails(`Flatloop • ${title}`, body, emails).catch(() => {})
+  }
+}
 async function runVoiceCommand(utterance, fromVoice = false) {
   await executeCopilotConversation(
     utterance,
@@ -4778,6 +4835,8 @@ async function runVoiceCommand(utterance, fromVoice = false) {
       token,
       config,
       executeTool: executeCopilotTool,
+      captureState: captureCopilotState,
+      notifyStudent: notifyStudentVerified,
       isVoiceModalOpen: () => activeSheet === 'voice' && dialog.open,
       minimizeVoiceModal: () => {
         if (activeSheet === 'voice' && dialog.open) {
