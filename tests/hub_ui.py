@@ -181,6 +181,11 @@ def run():
             mob.locator('[data-do="tab"][data-val="Skills"]').click()
             mob.get_by_text("Emergency, lockout & 1-click triage").first.wait_for()
             mob.screenshot(path=str(SHOTS / "mobile-390-hub-dark.png"))
+            mob.locator('[data-do="tab"][data-val="Profile"]').click()
+            mob.locator('[data-do="about"]').click()
+            shown(mob, "UK Student Housing & Tenancy Operating System")
+            shown(mob, "Version 0.2.0")
+            mob.locator('dialog [data-do="close"]').click()
             # Verify zero unprofessional phrases or AI labels in visible DOM
             body_text = mob.locator("body").inner_text()
             assert "Age 8" not in body_text
@@ -191,7 +196,7 @@ def run():
 
             assert not errors, f"Page errors: {errors}"
             assert not console_errors, f"Console errors: {console_errors}"
-            print("PASS | Flatloop 0.2 Hub, Theme Studio, Voice HUD, Council Tax, Contract 8yo, Chores, Deposit, Rent & Responsive Layouts")
+            print("PASS | Flatloop 0.2 Hub, Theme Studio, Voice HUD, Council Tax, Contract Analysis, Chores, Deposit, Rent, About & Responsive Layouts")
         finally:
             browser.close()
 

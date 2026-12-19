@@ -1,87 +1,231 @@
-# Flatloop 0.1.1
+# Flatloop
 
-An independent student housing messenger and engineering pilot. The client runs as a browser application and as an iOS or Android Capacitor app. The default sample household is fictional. Begin with the demo and use synthetic records only. No university, union, provider or Meta partnership is implied.
+**The unified UK student housing and tenancy operating system — built for studio residents, shared flats, and private student houses across Web, iOS, Android, and Docker.**
 
-**Current verification** covers the local service, Chromium and Linux WebKit. The Android debug build is for testing. Read [the native test notes](docs/checks/Android.md) before installing. The Xcode project requires macOS compilation and signing. There is no hosted production service or app store release.
+Flatloop brings everyday residence communication, legally grounded UK tenancy automation, emergency dispatch, plain-English contract intelligence, automated bill scanning, and an active conversational human-voice assistant into a single, tamper-evident workspace.
 
-## Try the offline demo
+---
 
-Open Flatloop-Demo.html in a browser that permits scripts and local storage. An attachment preview may block both. All changes to the demo stay on this device. Select **Demo → Reset sample data** to start again.
+## About Flatloop
 
-1. In **Kitchen tap leak → Manage**, choose **Fix reported** and record the claim. Return to **Manage → I checked • fixed** and record the test. Use **Demo → Maya Patel** and open the repair again. Under **Manage → Add my own check** select **still faulty** and record an observation. The repair reopens and a check-in is due in 24 hours.
-2. Switch back to Alex. In **Electricity bill → View split**, use **I sent it**. Switch to Maya, open the bill and confirm the receipt. No money moves.
-3. As Alex, start a private dispute from the kitchen repair. Compare **Share a minimal timeline** with **Export this record**. The full export contains private text and JPEG copies. Share it only with an intended recipient after review.
-4. In **Skills → Turn a note into an action**, enter “Split £89.91 for broadband”. Review the allocation, set one weight to zero and confirm. The offline sample uses local rules. No other app or external account is required.
+UK university students face fragmented workflows spread across property portals, group chats, council tax forms, deposit protection schemes, and multi-page Assured Shorthold Tenancy (AST) contracts. Missed council tax exemption renewals, undocumented maintenance requests, split-bill disputes, and avoidable lockout charges cost students hundreds of pounds each academic year.
 
-## Run the connected service
+**Flatloop** solves this with a local-first, privacy-respecting residence command centre:
 
-Use Node 24.13 or later in the 24 series and npm. Run from this directory.
+- **One workspace per building, cluster, or shared flat** — scoped permissions separate shared flat coordination from private repair cases and formal disputes.
+- **Cryptographic evidence integrity** — repair timelines, inspection photos, live video captures, meter readings, and `/documents` submissions are SHA-256 hashed and Ed25519-signed for verifiable move-out and deposit ADR records.
+- **Hands-free conversational voice & universal accessibility** — powered by open-source **Kokoro-82M** neural speech synthesis (with self-hosted TTS and instant device fallback), voice dictation inside quick actions, scalable typography (**Compact / Default / Large / Extra Large**), and high-legibility **Bold Text** controls.
+- **Serious, calm industrial design** — engineered across Light, Dark, and System modes with a custom accent Colour Studio, zero decorative clutter, and Lucide vector iconography throughout.
 
-```sh
+---
+
+## Core Capabilities
+
+| Module | Capabilities |
+|---|---|
+| **Active Voice HUD** | Conversational command assistant with open-source **Kokoro-82M** neural human-voice responses (`kokoro-js`), optional self-hosted `TTS_URL` endpoint, hands-free mode, live briefings, and voice control over tasks, bills, repairs, contract read-aloud, and accessibility settings. |
+| **Emergency & Lockout Desk** | One-click emergency call dispatch (`999`, National Gas Emergency `0800 111 999`, on-site management & security), provider lockout desk with explicit fee & obligation breakdowns, and two-tier one-click maintenance triage (**Priority 1 Urgent**: Fire/Smoke, No Hot Water, No Heating, Water Leak; **Priority 2 Standard**: Lights, Meter, Cooker, Internet, Fridge, Microwave/Oven, TV, Window). |
+| **Plain-English Contract Analysis** | Import and parse UK Assured Shorthold Tenancy (AST) agreements (supporting all-inclusive PBSA studios and private shared houses with separate utility/water bills). Automatically extracts key terms, Do's & Don'ts, tenant vs. landlord accountability, and **Tenant Fees Act 2019** red flags — with live read-aloud voice highlighting. |
+| **Bill Scanner & `/documents` Vault** | Scan or upload original utility invoices, extract line totals and due dates, review combined totals across all household bills, auto-split and notify flatmates with the original invoice attached, and archive SHA-256 verified submission packets under `/documents`. |
+| **Council Tax Class N Automation** | Tracks registered UK local council, Student Exemption Reference numbers, required university enrolment certificates, annual renewal reminders, and lifecycle alerts for course completion, moving residence, or changing university. |
+| **Deposit Protection Shield** | Monitors statutory 30-day deposit protection compliance (MyDeposits, DPS, TDS), logs end-of-tenancy deduction challenges, and generates formal evidence-backed refund & ADR dispute letters. |
+| **Rent & Payment Schedules** | Tracks weekly, monthly, or termly instalment schedules, rolling payment dates, and automated due-date check-ins. |
+| **Housemate Chores & Flat Chat** | Daily, weekly, and monthly chore rotations scoped by building, flat, or cluster with one-click fair auto-balance, swap support, and group-chat announcements. |
+| **Residence & University Calendar** | Tracks inspections, contractor repair windows, rent/council tax deadlines, and university timetables with two-way `.ics` import/export for Outlook, Apple Calendar, and Google Calendar. |
+| **Photo & Live Video Evidence** | Capture timestamped photos and live video scenes for private studios or shared kitchens/bathrooms, with SHA-256 digest generation and one-click sharing to flat chats or formal landlord reports. |
+| **Full CRUD To-Do & Quick Note Voice** | Create, edit, toggle, and delete personal tasks by text or voice, plus **Dictate by Voice** and **Read Prompt Aloud** directly inside *Quick Action from Note*. |
+| **Digital Access Pass & Find-My-Key** | Biometric-gated QR + PIN digital residence pass paired with a 3–5m Bluetooth Low Energy (BLE) key-fob proximity monitor. *(Hardware note: iOS and Android restrict third-party apps from cloning encrypted MIFARE/DESFire RFID keycards; Flatloop pairs digital access passes with proximity alerts to prevent costly lockouts.)* |
+| **Theme & Accessibility Studio** | Light, Dark, and System color schemes (`light-dark()`), curated and custom hex accent color picker with automatic WCAG contrast calculation, Font Size selector (`Compact` / `Default` / `Large` / `Extra Large`), and `Bold Text` toggle. |
+
+---
+
+## Visual Preview
+
+| Desktop — Light Mode | Desktop — Dark Theme & Accessibility Studio |
+|---|---|
+| ![Flatloop Desktop Light](docs/quality/screenshots/desktop-1440-light.png) | ![Flatloop Theme Studio Dark](docs/quality/screenshots/desktop-1440-theme-studio-dark.png) |
+
+| Active Voice HUD | Emergency & Lockout Triage |
+|---|---|
+| ![Flatloop Voice HUD](docs/quality/screenshots/desktop-1440-voice-hud.png) | ![Flatloop Emergency Triage](docs/quality/screenshots/desktop-1440-emergency-triage.png) |
+
+| Contract Analysis & Red Flags | Bill Scanner & `/documents` Vault |
+|---|---|
+| ![Flatloop Contract Analysis](docs/quality/screenshots/desktop-1440-contract-analysis.png) | ![Flatloop Documents Vault](docs/quality/screenshots/desktop-1440-documents-vault.png) |
+
+| Native iOS Simulator (iPhone 17) | Mobile Dark (390px) |
+|---|---|
+| ![Flatloop iPhone 17 Simulator](docs/quality/screenshots/ios-simulator-iphone17-v2.png) | ![Flatloop Mobile Dark](docs/quality/screenshots/mobile-390-dark-violet.png) |
+
+---
+
+## Quick Start
+
+### Option 1: Docker Compose (Recommended)
+
+Run the full connected backend and web client locally with persistent SQLite storage:
+
+```bash
+docker compose up -d --build
+```
+
+Verify the service is healthy:
+
+```bash
+curl http://127.0.0.1:4040/health
+# {"ok":true}
+```
+
+Open **http://127.0.0.1:4040** (or **http://127.0.0.1:4040/documents** for the document submission vault). The container binds strictly to host loopback (`127.0.0.1:4040`) and persists data in the `flatloop_data` volume.
+
+### Option 2: Local Node.js Service
+
+Requires **Node.js 24.13+** and **npm**:
+
+```bash
 npm ci
 npm run build
 npm test
 LOCAL_OTP=1 npm start
 ```
 
-On PowerShell, set `$env:LOCAL_OTP = "1"` before `npm start`. This mode binds to loopback and prints synthetic sign-in codes to the terminal. Never expose the test server through a tunnel.
+> **Windows PowerShell:** `$env:LOCAL_OTP = "1"; npm start`
+>
+> `LOCAL_OTP=1` binds strictly to `127.0.0.1` and prints local sign-in codes to stdout for development. For production deployments over HTTPS with real authentication, configure `.env` from [`.env.example`](.env.example) and run:
+>
+> ```bash
+> node --env-file=.env server/start.mjs
+> ```
 
-Open [the local service](http://127.0.0.1:4040) in two separate browser profiles. Use fictional example.org addresses. Make a flat as the first user, generate a one-use invite from the flat banner and join as the second. Chat, then create a private repair in the second account. Record a fictional first report under **Manage → I sent the report**. Select **Request a provider update**, create a link and open it in a third private browser. Submit an acknowledgement. Verify the second user sees it, the first user cannot read the private case, and the same link cannot submit a second update.
+### Option 3: Standalone Offline Browser Bundle
 
-To use a configured service, see [.env.example](.env.example) and [the operator guide](docs/OPERATIONS.md). Start it with `node --env-file=.env server/start.mjs`. Keep keys off the client and out of version control. Services require separate accounts, agreements and testing.
+Open [`Flatloop-Demo.html`](Flatloop-Demo.html) directly in any modern browser with JavaScript and `localStorage` enabled. All state remains strictly on-device with no external server required. Use **Profile → Switch resident view** to test multi-resident permissions or reset sample records.
 
-## Build the native projects
+---
 
-| Target | Build steps | Remaining checks |
-|---|---|---|
-| Android | Install JDK 21, Android SDK platform 36 and build tools. Set ANDROID_HOME and JAVA_HOME. Run `npm run android`. The APK is under android/app/build/outputs/apk/debug/. | Use a clean test device with an updated WebView and browser. Test first launch, external links, keyboard, camera, sharing, offline retry and alerts. |
-| iOS | On macOS with Xcode 26+ and Swift Package Manager, run `npm run ios`. Select App, choose an iOS 16+ simulator and run. | Set your developer team and bundle ID, review privacy declarations, sign the build and test physical devices before TestFlight. |
-| Browser | The service serves the built client and a separate restricted reply page. | Use HTTPS behind a reverse proxy for any remote deployment. |
+## Native Mobile Builds (iOS & Android)
 
-Android developers can install a debug build with `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`. A different debug key cannot update a previously signed app in place. Use a fresh emulator to preserve earlier test records. On Windows, run `npm run sync` and use gradlew.bat in the android directory.
+Flatloop ships with **Capacitor 8** projects under `ios/` and `android/`.
 
-The default native build opens the demo. Choose **Demo → Exit demo → Connect service** and enter a trusted HTTPS origin. To build with a fixed initial service, run `API_ORIGIN=https://your-service.example npm run sync`, then build directly with Gradle or Xcode without a second unconfigured sync. PUBLIC_ORIGIN must match. For public releases restrict the permitted service origin and remove the operator selector and demo.
+### Build & Sync Web Assets
 
-## Verify a case export
+```bash
+npm run sync
+```
 
-For a connected export, obtain the trusted public key independently from the service operator. The operator can obtain that key locally using the first command below. A key inside a downloaded ZIP cannot establish trust in itself.
+To target a fixed HTTPS backend in native builds:
 
-```sh
+```bash
+API_ORIGIN=https://your-service.example npm run sync
+```
+
+### iOS (macOS + Xcode 26+)
+
+```bash
+npm run ios
+```
+
+Or build and run from the command line for an iOS Simulator:
+
+```bash
+xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+  -destination 'platform=iOS Simulator,name=iPhone 17' build
+```
+
+### Android (JDK 21 + Android SDK 36)
+
+```bash
+export JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+npm run android
+```
+
+Install and launch the debug APK on a booted emulator or connected device:
+
+```bash
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n uk.flatloop.mobile/.MainActivity
+```
+
+---
+
+## Configuration
+
+Copy [`.env.example`](.env.example) to `.env` for connected deployments. Never commit credentials or private keys.
+
+| Variable | Purpose |
+|---|---|
+| `PORT`, `HOST`, `PUBLIC_ORIGIN` | Server port (default `4040`), bind host, and canonical HTTPS origin. |
+| `DATA_DIR` | SQLite database and signing-key storage directory (default `data`). |
+| `LOCAL_OTP` | Set to `1` only for local loopback development (`127.0.0.1`). |
+| `SMTP_*` / `TWILIO_*` | Email and SMS verification code delivery for production sign-in. |
+| `OIDC_*` | University / campus SSO (OpenID Connect with PKCE & nonce verification). |
+| `META_*` | Optional WhatsApp Cloud API webhook verification and inbound repair Flow. |
+| `TTS_URL`, `TTS_VOICE`, `TTS_KEY` | Optional self-hosted open-source speech synthesis backend (Kokoro-FastAPI / Piper / Chatterbox) served via `/api/voice/speak`. |
+| `MODEL_URL`, `MODEL_KEY`, `MODEL_NAME` | Optional structured note-to-action proposal model (all actions remain user-confirmed). |
+
+See [`docs/OPERATIONS.md`](docs/OPERATIONS.md) for deployment hardening, reverse proxy TLS, and key backup procedures.
+
+---
+
+## Security & Cryptographic Verification
+
+- **Tamper-Evident Evidence Chains:** Every repair, dispute, bill, meter reading, and document record is chained with SHA-256 digests and signed with an instance-scoped Ed25519 keypair.
+- **Strict HTTP & Origin Hardening:** Helmet CSP headers, rate limiting (`express-rate-limit`), strict CORS origin checks, `Cache-Control: no-store`, and custom HTTP `404` handling.
+- **Independent Export Verification:** Verify any downloaded ZIP archive offline against the operator's Ed25519 public key:
+
+```bash
+# Export operator public key
 node --input-type=module -e "import {readFileSync} from 'node:fs';import {createPublicKey} from 'node:crypto';process.stdout.write(createPublicKey(readFileSync('data/flatloop.sqlite.ed25519')).export({type:'spki',format:'pem'}))" > trusted.pem
+
+# Verify a signed connected export or unsigned offline archive
 node scripts/verify.mjs case.zip trusted.pem
 node scripts/verify.mjs sample.zip
 ```
 
-The last command checks an unsigned demo copy. The verifier checks the event sequence, each listed JPEG digest and the signed event head when present. The printable record.html is a convenience view. A successful check cannot prove the physical condition, sender identity, money transfer, message delivery or legal liability. Retain the original files.
+---
 
-## Reproduce the interface checks
+## Testing & Quality Assurance
 
-The browser tests start an isolated loopback service and dispose of their temporary database. The nine scenarios include two accounts, an anonymous reply, private exports and a move-out archive.
+Run the full automated verification suite:
 
-```sh
-python3 -m pip install playwright
-python3 -m playwright install --with-deps chromium webkit
+```bash
+# 1. Domain, security, API, and housing workflow tests (36 tests)
+npm test
+
+# 2. End-to-end Playwright UI suites (Chrome / WebKit)
 python3 tests/ui.py
 python3 tests/native_contract.py
-WEBKIT=1 python3 tests/ui.py
+python3 tests/hub_ui.py
 ```
 
-The separate native_contract.py test supplies simulated Capacitor plug-ins. It checks permission denial and opt-in, private notification content, opening the right repair, cancellation and evidence file handoff. It does not run native plug-in code.
+If using a local Chrome installation, set `CHROMIUM_PATH` (for example on macOS: `CHROMIUM_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`).
 
-Set CHROMIUM_PATH or WEBKIT_PATH to use a local browser executable. Chromium tests run headless with synthetic data only. Run on an isolated machine.
+Full 20-point quality gate verification evidence, bundle budgets, and visual inspection records are maintained in [`docs/quality/flatloop-v0.2-review.md`](docs/quality/flatloop-v0.2-review.md).
 
-## Where to work
+---
 
-| Path | What it contains |
-|---|---|
-| app/ | Mobile views, SVG art, local sample, export and device integrations |
-| shared/core.mjs | Shared permissions, event rules, bill maths, repair and dispute stages |
-| server/ | HTTP, SQLite, access codes, OIDC, channel adapters, model proposals and monitoring |
-| scripts/ | Bundle creation and evidence verification |
-| android/ and ios/ | Native projects, assets and platform configuration |
-| docs/ | Deployment, evidence boundaries, Flow form, study plan and score sheet |
-| tests/ and docs/checks/ | Executable checks and local results |
-| .github/workflows/check.yml | Proposed build jobs for Linux and macOS. Hosted CI has not run. |
+## Repository Structure
 
-The [blueprint](Flatloop-Blueprint.pdf) covers the competitive review, limitations, cost assumptions and pilot decisions. THIRD-PARTY-NOTICES.txt and package-lock.json document dependencies. The current client modules and backend were reconstructed after an interrupted workspace session. The 0.1.1 checks refer to this source, including its regenerated native projects, and supersede the earlier service test count.
+```text
+Flatloop/
+├── app/                     # Web & Capacitor client (UI, Hub, Voice HUD, Theme Studio, Lucide icons)
+├── shared/                  # Shared domain logic (core.mjs, uk_housing.mjs, contracts.mjs, calendar.mjs)
+├── server/                  # Express 5 API, SQLite persistence, OIDC, channels, TTS proxy, monitoring
+├── scripts/                 # esbuild bundler, offline HTML generator, Ed25519 export verifier
+├── public/                  # Compiled web bundle served by Express and synced to native apps
+├── ios/ & android/          # Capacitor 8 native mobile projects (Xcode & Gradle)
+├── tests/                   # Node unit/API suite (36 tests) + Playwright UI & native bridge suites
+├── docs/                    # Operations guide, evidence boundaries, quality gate reports & screenshots
+├── Dockerfile               # Multi-stage Node 24 production container
+├── docker-compose.yml       # Local loopback Docker Compose stack with persistent volume
+└── Flatloop-Demo.html       # Self-contained offline browser bundle
+```
 
+---
+
+## Legal & Independence Notice
+
+Flatloop is an independent open student housing software platform. Default sample households and tenant profiles are fictional. No endorsement or partnership with any university, student union, letting agent, deposit scheme, local council, or messaging provider is implied. Contract analyses and statutory reminders provide structured guidance based on England housing law (Housing Act 1988, Landlord & Tenant Act 1985 s.11, Tenant Fees Act 2019, and Local Government Finance Act Class N) and do not constitute formal legal advice; residents should consult Citizens Advice, Shelter, or a qualified housing adviser for legal representation.
+
+See [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) for dependency licences.

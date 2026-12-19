@@ -1,7 +1,27 @@
 {
   "name": "flatloop",
   "type": "module",
-  "version": "0.1.1",
+  "version": "0.2.0",
+  "description": "UK student housing and tenancy operating system for flat chat, bill scanning, council tax Class N filing, plain-English contract review, emergency triage, and active voice assistance.",
+  "homepage": "https://github.com/FrankAsanteVanLaarhoven/Flatloop",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FrankAsanteVanLaarhoven/Flatloop.git"
+  },
+  "keywords": [
+    "student-housing",
+    "uk-housing",
+    "tenancy",
+    "flatmates",
+    "council-tax",
+    "deposit-protection",
+    "voice-assistant",
+    "kokoro-tts",
+    "capacitor",
+    "ios",
+    "android",
+    "docker"
+  ],
   "private": true,
   "engines": {
     "node": ">=24.13.0"

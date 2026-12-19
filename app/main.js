@@ -1175,8 +1175,9 @@ function profile() {
         row('homes', 'House', 'Switch or add a residence') +
         row('archive', 'FileDown', 'Move-out records')) +
     row('privacy', 'LockKeyhole', 'Privacy and evidence') +
+    row('about', 'Info', 'About Flatloop', 'Platform overview, architecture & UK housing scope') +
     row('logout', 'LogOut', demo ? 'Sign out' : 'Sign out') +
-    muted('Flatloop Residence Platform')
+    muted('Flatloop Residence Platform • v0.2.0')
   )
 }
 function overview() {
@@ -2979,6 +2980,23 @@ Please keep the link private. Your response will appear in the case record.`
       break
     case 'web':
       openURL(value)
+      break
+    case 'about':
+      modal(
+        'About Flatloop',
+        '<div class="hubCard"><div class="hubCardHead"><div><span class="hubBadge">Version 0.2.0</span><h4>UK Student Housing &amp; Tenancy Operating System</h4></div></div>' +
+          '<p class="hubSub">Flatloop unifies residence communication, legally grounded UK tenancy workflows, emergency dispatch, plain-English contract review, bill scanning, and accessible human-voice assistance across Web, iOS, Android, and Docker.</p></div>' +
+          '<div class="hubCard"><h4>Core Platform Scope</h4><ul class="hubList">' +
+          '<li><strong>Emergency &amp; Maintenance Triage:</strong> 1-click 999, Gas Emergency, on-site management, lockout desk, and Priority 1 / Priority 2 fault reporting.</li>' +
+          '<li><strong>Tenancy Automation:</strong> Plain-English AST contract analysis with Tenant Fees Act 2019 checks, Council Tax Class N lifecycle, Deposit Protection Shield, and rent schedules.</li>' +
+          '<li><strong>Shared Living &amp; Finance:</strong> Bill Scanner with original invoice proof, combined bill totals, <code>/documents</code> submission vault, building/cluster chores rota, and Outlook/Apple/Google <code>.ics</code> calendar sync.</li>' +
+          '<li><strong>Active Voice &amp; Accessibility:</strong> Open-source Kokoro-82M neural speech synthesis, voice dictation in Quick Action notes, scalable font sizes, and bold text controls.</li>' +
+          '</ul></div>' +
+          '<div class="hubCard"><h4>Security &amp; Statutory Scope</h4>' +
+          '<p class="hubSub">Evidence entries, photos, live video scenes, meter readings, and archived submissions are SHA-256 hashed and Ed25519-signed for independent verification. Statutory checklists reference England housing legislation (Housing Act 1988, Landlord &amp; Tenant Act 1985 s.11, Tenant Fees Act 2019, Local Government Finance Act Class N) for guidance and do not replace formal legal advice.</p></div>' +
+          row('privacy', 'LockKeyhole', 'Privacy and evidence architecture') +
+          row('guidance', 'BookOpen', 'UK housing rights & support'),
+      )
       break
     case 'privacy':
       modal(
